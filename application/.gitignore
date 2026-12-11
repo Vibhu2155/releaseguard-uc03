@@ -1,0 +1,22 @@
+# Dependencies (restored with `npm ci`)
+node_modules/
+
+# Environment / secrets - never commit credentials
+.env
+.env.*
+*.pem
+
+# Logs and runtime output
+*.log
+logs/
+npm-debug.log*
+
+# Test and coverage output
+coverage/
+.nyc_output/
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
