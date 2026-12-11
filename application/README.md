@@ -140,6 +140,26 @@ or internet access is required. The suite covers:
 10. Static assets are served and security headers are present
 11. The frontend does not hardcode the release version
 
+### Process-level tests and platform support
+
+`tests/process-lifecycle.test.js` spawns the real `src/server.js` and asserts its exit codes, because
+signal handling and fatal-error behaviour only exist at process level. Four of its tests send
+`SIGTERM`/`SIGINT` to the child, which requires POSIX signal delivery. On Windows `child.kill('SIGTERM')`
+calls `TerminateProcess` instead of delivering a signal, so the child dies with `signal: 'SIGTERM'` and
+`code: null` and the drain under test never runs
+(<https://nodejs.org/api/child_process.html#subprocesskillsignal>). Those four tests are therefore skipped
+on Windows with an explicit reason, while the rest of the suite still runs:
+
+| Platform | Result |
+| --- | --- |
+| Linux / WSL / CodeBuild | 28 tests, 28 passed, 0 skipped |
+| Windows | 28 tests, 24 passed, 4 skipped, 0 failed |
+
+The skipped tests are: SIGTERM drain, SIGINT drain, duplicate-SIGTERM guard and fatal-error-during-drain.
+They are not weakened or removed — Linux is the deployment target and CodeBuild runs the full suite there.
+The uncaught-exception, unhandled-rejection and invalid-`PORT` tests do not depend on signals and stay
+active on every platform.
+
 ---
 
 ## Deployment contract (for the infrastructure work)

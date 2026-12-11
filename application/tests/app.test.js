@@ -38,20 +38,45 @@ const REQUIRED_EVENT_FIELDS = [
   'tags'
 ];
 
+/**
+ * Release identity is asserted against package.json, never against a literal
+ * version. V2 will bump the release number, and these tests must keep passing
+ * unchanged so that a version bump is never mistaken for a regression.
+ */
 describe('Release identity', () => {
-  it('exposes a single authoritative version from package.json', () => {
+  it('derives the release version from package.json', () => {
     assert.equal(APP_VERSION, pkg.version);
-    assert.equal(APP_VERSION, '1.0.0');
+    assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'package.json needs a semver release');
+  });
+
+  it('keeps the application name stable across releases', () => {
+    assert.equal(APP_NAME, 'CampusEvents');
   });
 
   it('does not hardcode the release version in the frontend sources', () => {
+    const semverLiteral = /\b\d+\.\d+\.\d+\b/;
+
     for (const file of ['index.html', 'app.js', 'styles.css']) {
       const contents = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
       assert.ok(
         !contents.includes(APP_VERSION),
         `${file} must read the version from /version instead of hardcoding ${APP_VERSION}`
       );
+      assert.ok(
+        !semverLiteral.test(contents),
+        `${file} must not contain a hardcoded semver literal; read /version instead`
+      );
     }
+  });
+
+  it('has the frontend fetch its release badge from the version endpoint', () => {
+    const client = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
+
+    assert.match(client, /\/version/, 'the client must call /version');
+    assert.ok(
+      client.includes('data.version'),
+      'the client must render the version returned by the API'
+    );
   });
 });
 
@@ -92,10 +117,12 @@ describe('GET /version', () => {
     const response = await request(app).get('/version');
 
     assert.equal(response.status, 200);
-    assert.equal(response.body.version, '1.0.0');
+    // Derived, not literal: the release number lives only in package.json.
     assert.equal(response.body.version, pkg.version);
+    assert.equal(response.body.version, APP_VERSION);
     assert.equal(response.body.application, APP_NAME);
     assert.equal(response.body.application, 'CampusEvents');
+    assert.equal(response.headers['cache-control'], 'no-store');
   });
 });
 
