@@ -43,3 +43,19 @@ output "internet_gateway_id" {
 output "public_route_table_id" {
   value = module.networking.public_route_table_id
 }
+
+module "security" {
+  source = "../../modules/security"
+
+  project_name = "releaseguard"
+  vpc_id       = module.networking.vpc_id
+  app_port     = 8080
+}
+
+output "alb_security_group_id" {
+  value = module.security.alb_security_group_id
+}
+
+output "ec2_security_group_id" {
+  value = module.security.ec2_security_group_id
+}
