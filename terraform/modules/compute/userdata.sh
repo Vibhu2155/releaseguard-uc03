@@ -93,6 +93,17 @@ chmod +x install
 
 systemctl enable --now codedeploy-agent
 
+
+# Start CloudWatch Agent using local configuration
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+  -a fetch-config \
+  -m ec2 \
+  -c file:/opt/aws/amazon-cloudwatch-agent/etc/releaseguard.json \
+  -s
+
+systemctl enable amazon-cloudwatch-agent
+systemctl is-active amazon-cloudwatch-agent
+
 # 9. Verify bootstrap prerequisites
 systemctl is-active amazon-ssm-agent
 systemctl is-active codedeploy-agent

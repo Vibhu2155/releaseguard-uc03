@@ -85,3 +85,10 @@ resource "aws_iam_role_policy_attachment" "codedeploy_launch_template" {
 
   policy_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/ReleaseGuard-CodeDeploy-LaunchTemplate"
 }
+
+
+resource "aws_iam_role_policy_attachment" "ec2_cloudwatch" {
+  role = aws_iam_role.ec2.name
+
+  policy_arn = "arn:aws:iam::398915901504:policy/ReleaseGuard-EC2-CloudWatchLogs"
+}

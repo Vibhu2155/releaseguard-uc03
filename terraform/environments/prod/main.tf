@@ -148,3 +148,16 @@ output "application_url" {
   value = module.loadbalancer.application_url
 }
 
+
+module "monitoring" {
+  source = "../../modules/monitoring"
+}
+
+output "application_log_group_name" {
+  value = module.monitoring.application_log_group_name
+}
+
+output "application_log_group_arn" {
+  value = module.monitoring.application_log_group_arn
+}
+
