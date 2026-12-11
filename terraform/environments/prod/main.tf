@@ -83,3 +83,68 @@ output "codedeploy_role_arn" {
   value = module.iam.codedeploy_role_arn
 }
 
+
+module "compute" {
+  source = "../../modules/compute"
+
+  project_name  = "releaseguard"
+  ami_id        = "ami-09a29275b0463f8dd"
+  instance_type = "t3.micro"
+
+  ec2_security_group_id = module.security.ec2_security_group_id
+  instance_profile_name = module.iam.ec2_instance_profile_name
+}
+
+output "launch_template_id" {
+  value = module.compute.launch_template_id
+}
+
+output "launch_template_version" {
+  value = module.compute.launch_template_version
+}
+
+output "ami_id" {
+  value = module.compute.ami_id
+}
+
+output "instance_type" {
+  value = module.compute.instance_type
+}
+
+
+module "loadbalancer" {
+  source = "../../modules/loadbalancer"
+
+  project_name          = "releaseguard"
+  vpc_id                = module.networking.vpc_id
+  public_subnet_ids     = module.networking.public_subnet_ids
+  alb_security_group_id = module.security.alb_security_group_id
+
+  application_port  = 8080
+  health_check_path = "/health"
+}
+
+output "alb_arn" {
+  value = module.loadbalancer.alb_arn
+}
+
+output "alb_dns_name" {
+  value = module.loadbalancer.alb_dns_name
+}
+
+output "target_group_arn" {
+  value = module.loadbalancer.target_group_arn
+}
+
+output "target_group_name" {
+  value = module.loadbalancer.target_group_name
+}
+
+output "listener_arn" {
+  value = module.loadbalancer.listener_arn
+}
+
+output "application_url" {
+  value = module.loadbalancer.application_url
+}
+
