@@ -59,3 +59,27 @@ output "alb_security_group_id" {
 output "ec2_security_group_id" {
   value = module.security.ec2_security_group_id
 }
+
+
+module "iam" {
+  source = "../../modules/iam"
+
+  project_name = "releaseguard"
+}
+
+output "ec2_role_arn" {
+  value = module.iam.ec2_role_arn
+}
+
+output "ec2_instance_profile_name" {
+  value = module.iam.ec2_instance_profile_name
+}
+
+output "ec2_instance_profile_arn" {
+  value = module.iam.ec2_instance_profile_arn
+}
+
+output "codedeploy_role_arn" {
+  value = module.iam.codedeploy_role_arn
+}
+
