@@ -9,6 +9,11 @@
 # fresh-instance paths, ordering assumptions and idempotency - without touching
 # /opt, /var/log, /etc/systemd, the local user database or systemd.
 #
+# The `install` stub is deliberately strict: it rejects -o/-g for an account that
+# does not exist, exactly as install(1) does. A silent stub would let a hook that
+# assigns directory ownership before creating the service account pass here and
+# then fail on the first green EC2 instance (that defect shipped once already).
+#
 # WHAT THIS IS NOT: evidence that a deployment works on Amazon Linux 2023.
 # systemd, the CodeDeploy agent, real npm registry access and real file ownership
 # are all stubbed, so a green run here only proves the script logic is coherent.
@@ -16,6 +21,11 @@
 # Not shipped to EC2: deployment/ci/ is excluded from the artifact.
 #
 # Usage: bash deployment/ci/hook_harness.sh
+#
+#   bash deployment/ci/hook_harness.sh --legacy-ordering
+#     Re-creates the pre-fix ordering defect (ensure_dir before ensure_group) in
+#     the isolated copy only, to prove the regression check actually fails on it.
+#     This mode is EXPECTED to exit non-zero.
 #
 # ShellCheck: SC2015 is disabled because pass() always returns 0, so
 # `test && pass ... || fail_case ...` is a safe if/else in this file.
@@ -44,9 +54,30 @@ esac
 rm -rf "$HARNESS"
 mkdir -p "$BIN" "$SCRIPTS" "${HARNESS}/etc/systemd/system" "${HARNESS}/state"
 
+# --- Optional: reproduce the original ordering defect ------------------------
+
+LEGACY_ORDERING=0
+for arg in "$@"; do
+  case "$arg" in
+    --legacy-ordering) LEGACY_ORDERING=1 ;;
+    *) printf 'unknown argument: %s\n' "$arg" >&2; exit 2 ;;
+  esac
+done
+
 # --- Isolated copy of the hooks ----------------------------------------------
 
 cp "${REPO_ROOT}/deployment/scripts/"*.sh "$SCRIPTS/"
+
+if [ "$LEGACY_ORDERING" -eq 1 ]; then
+  printf '[hook_harness] LEGACY SIMULATION: premature ensure_dir before ensure_group\n'
+  awk '/^ensure_group$/ && !done {
+         print "ensure_dir \"$STATE_DIR\" \"$SERVICE_USER\" \"$SERVICE_GROUP\" 0750"
+         done = 1
+       }
+       { print }' "${SCRIPTS}/before_install.sh" > "${SCRIPTS}/before_install.legacy"
+  mv "${SCRIPTS}/before_install.legacy" "${SCRIPTS}/before_install.sh"
+  chmod 0755 "${SCRIPTS}/before_install.sh"
+fi
 mkdir -p "${HARNESS}/bundle/deployment/systemd"
 cp "${REPO_ROOT}/deployment/systemd/releaseguard.service" \
   "${HARNESS}/bundle/deployment/systemd/releaseguard.service"
@@ -93,6 +124,7 @@ STUB
 cat > "${BIN}/useradd" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "${HARNESS_STATE}/useradd.log"
+echo "useradd ${!#}" >> "${HARNESS_STATE}/order.log"
 name="${!#}"
 echo "${name}:x:999:999::/:/sbin/nologin" >> "${HARNESS_STATE}/passwd"
 STUB
@@ -100,6 +132,7 @@ STUB
 cat > "${BIN}/groupadd" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "${HARNESS_STATE}/groupadd.log"
+echo "groupadd ${!#}" >> "${HARNESS_STATE}/order.log"
 echo "${!#}:x:999:" >> "${HARNESS_STATE}/group"
 STUB
 
@@ -119,15 +152,43 @@ STUB
 
 cat > "${BIN}/install" <<'STUB'
 #!/usr/bin/env bash
+# Covers the two forms the hooks use:
+#   install -d -o OWNER -g GROUP -m MODE DIR    (common.sh ensure_dir)
+#   install -o OWNER -g GROUP -m MODE SRC DST   (the log file)
+# Ownership is recorded rather than applied, but a nonexistent user or group is
+# rejected the way install(1) rejects it, so a hook that assigns ownership to an
+# account it has not created yet fails here instead of on a real instance.
 dir_mode=0
+owner=""
+group=""
 targets=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -d) dir_mode=1; shift ;;
-    -o|-g|-m) shift 2 ;;
+    -o) owner="$2"; shift 2 ;;
+    -g) group="$2"; shift 2 ;;
+    -m) shift 2 ;;
     *) targets+=("$1"); shift ;;
   esac
 done
+
+account_exists() {  # account_exists passwd|group NAME
+  [ "$2" = "root" ] && return 0
+  grep -q "^${2}:" "${HARNESS_STATE}/$1" 2>/dev/null
+}
+
+if [ -n "$owner" ] && ! account_exists passwd "$owner"; then
+  echo "install: invalid user '$owner'" >&2
+  exit 1
+fi
+if [ -n "$group" ] && ! account_exists group "$group"; then
+  echo "install: invalid group '$group'" >&2
+  exit 1
+fi
+
+echo "install dir=${dir_mode} path=${targets[0]:-} owner=${owner:-none} group=${group:-none}" \
+  >> "${HARNESS_STATE}/order.log"
+
 if [ "$dir_mode" -eq 1 ]; then
   mkdir -p "${targets[0]}"
 else
@@ -227,6 +288,9 @@ fi
 
 printf '\n[hook_harness] replacement deployment: Install event copies the revision\n'
 
+# --legacy-ordering aborts before_install.sh before it creates the application
+# root, so the directory is created here rather than assumed.
+mkdir -p "$APP"
 cp "${REPO_ROOT}/application/package.json" "${APP}/package.json"
 cp "${REPO_ROOT}/application/package-lock.json" "${APP}/package-lock.json"
 cp -R "${REPO_ROOT}/application/src" "${APP}/src"
@@ -281,6 +345,37 @@ if [ "$(grep -c releaseguard "${HARNESS}/state/useradd.log" 2>/dev/null || echo 
   pass "the service account is created exactly once"
 else
   fail_case "the service account creation is not idempotent"
+fi
+
+printf '\n[hook_harness] regression: account exists before directory ownership\n'
+
+# A brand-new instance has no releaseguard account. Point the stubs at an empty
+# user database so the hooks see exactly that, then re-run BeforeInstall.
+REGRESSION_STATE="${HARNESS}/state-regression"
+rm -rf "$REGRESSION_STATE"
+mkdir -p "$REGRESSION_STATE"
+
+if HARNESS_STATE="$REGRESSION_STATE" run_hook before_install.sh \
+  > "${HARNESS}/before-regression.log" 2>&1; then
+  pass "before_install.sh succeeds when the service account does not exist yet"
+else
+  fail_case "before_install.sh failed on an instance without the service account"
+  sed -n '1,12p' "${HARNESS}/before-regression.log" >&2
+fi
+
+# Independent of the stub's exit code: the recorded operation order must show the
+# account being created before the first releaseguard-owned install -d.
+if [ -f "${REGRESSION_STATE}/order.log" ]; then
+  first_account="$(awk '/^(groupadd|useradd) /{print NR; exit}' "${REGRESSION_STATE}/order.log")"
+  first_owned="$(awk '/owner=releaseguard/{print NR; exit}' "${REGRESSION_STATE}/order.log")"
+
+  if [ -n "$first_account" ] && [ -n "$first_owned" ] && [ "$first_account" -lt "$first_owned" ]; then
+    pass "ordering: account created (order.log:${first_account}) before the first owned directory (order.log:${first_owned})"
+  else
+    fail_case "ordering: directory ownership was assigned before the service account was created"
+  fi
+else
+  fail_case "ordering: the harness recorded no operations to compare"
 fi
 
 printf '\n[hook_harness] %d failure(s)\n' "$failures"

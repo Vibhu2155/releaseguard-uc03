@@ -21,8 +21,10 @@ source "${SCRIPT_DIR}/common.sh"
 require_systemctl
 require_curl
 
-# 15 attempts x 2s = 30s ceiling, comfortably inside the 180s hook timeout and
-# longer than systemd's RestartSec so a single crash-restart is survivable.
+# 15 attempts, each bounded by `curl --max-time 5` plus a 2s sleep, so the worst
+# case is 15 x (5 + 2) = 105s. That is still inside the 180s hook timeout and
+# longer than systemd's RestartSec, so one crash-restart is survivable. The sleep
+# is only reached after a failed attempt, so a healthy app validates immediately.
 HEALTH_ATTEMPTS="${VALIDATE_HEALTH_ATTEMPTS:-15}"
 HEALTH_INTERVAL_SECONDS="${VALIDATE_HEALTH_INTERVAL_SECONDS:-2}"
 
@@ -81,7 +83,7 @@ if [ "$health_ok" -ne 1 ]; then
   systemctl status "$SERVICE_NAME" --no-pager --lines=30 >&2 || true
   journalctl -u "$SERVICE_NAME" --no-pager --lines=40 >&2 || true
   [ -f "$LOG_FILE" ] && tail -n 20 "$LOG_FILE" >&2
-  fail "GET /health did not report a healthy application within $((HEALTH_ATTEMPTS * HEALTH_INTERVAL_SECONDS))s"
+  fail "GET /health did not report a healthy application within $((HEALTH_ATTEMPTS * (HEALTH_INTERVAL_SECONDS + 5)))s"
 fi
 
 # --- 3. Release identity ----------------------------------------------------

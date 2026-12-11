@@ -4,7 +4,9 @@
 # Output artifact: BuildArtifact (a zip whose ROOT contains appspec.yml).
 #
 # Required CodeBuild project configuration (for the future pipeline module):
-#   image:      aws/codebuild/standard:7.0   (x86_64, Amazon Linux 2023 based)
+#   image:      aws/codebuild/standard:7.0   (x86_64, Ubuntu-based Linux image;
+#               it is NOT Amazon Linux 2023 - the build container is Ubuntu, the
+#               deployed target on EC2 is AL2023. They are separate concerns.)
 #   type:       LINUX_CONTAINER, computeType SMALL is enough
 #   runtime:    nodejs 22 (declared below; the image must provide it)
 #   privileges: privilegedMode is NOT required (no Docker build)
@@ -17,9 +19,13 @@
 #
 # Network: 'npm ci' reaches registry.npmjs.org, and Trivy downloads its
 # vulnerability database from ghcr.io/aquasecurity/trivy-db on first use (the
-# pinned binary itself comes from GitHub releases). A CodeBuild project in a
-# private subnet therefore needs NAT or VPC endpoints for those hosts; a
-# standard public CodeBuild project already has the access it needs.
+# pinned binary itself comes from GitHub releases). All three are public
+# internet hosts. AWS VPC endpoints only expose AWS services, so they do NOT
+# provide access to registry.npmjs.org, github.com or ghcr.io: a CodeBuild
+# project in a private subnet needs real internet egress via a NAT gateway (or
+# an HTTP proxy). A project in a public subnet with an internet gateway already
+# has it. Without egress the build fails at the npm or Trivy step - it is never
+# skipped.
 #
 # YAML parsing: the structural checks in deployment/scripts/verify_artifact.sh
 # use only bash, awk and grep, so no additional YAML library is installed here.

@@ -69,7 +69,7 @@ not hooks:
 | # | Hook | `location:` (bundle-relative) | Timeout | runas | What it does |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `ApplicationStop` | `deployment/scripts/stop.sh` | 60 s | root | Stops `releaseguard.service` if installed and active. Exits 0 when the unit or systemctl is absent (fresh instance). |
-| 3 | `BeforeInstall` | `deployment/scripts/before_install.sh` | 180 s | root | Verifies Node.js 22 + npm + curl, creates the `releaseguard` user/group, creates `/opt/uc03-app`, `/opt/releaseguard`, `/var/log/releaseguard`, `/var/lib/releaseguard`, `/var/cache/releaseguard/npm` with correct ownership. Touches only host state, because the new revision is not on disk yet. |
+| 3 | `BeforeInstall` | `deployment/scripts/before_install.sh` | 180 s | root | Verifies Node.js 22 + npm + curl, creates the `releaseguard` user/group, creates `/opt/uc03-app`, `/opt/releaseguard`, `/var/log/releaseguard`, `/var/lib/releaseguard`, `/var/cache/releaseguard/npm` with correct ownership. Touches only host state, because the new revision is not on disk yet. The account is created **before** any directory is assigned to it: `ensure_dir` runs `install -d -o releaseguard -g releaseguard`, and `install(1)` rejects an owner or group that does not exist. |
 | 5 | `AfterInstall` | `deployment/scripts/install.sh` | 600 s | root | Confirms the revision landed, hands the tree to `releaseguard` for `npm ci --omit=dev`, installs the unit from the bundle to `/etc/systemd/system/`, runs `systemctl daemon-reload`, then restores root ownership with group read access. |
 | 6 | `ApplicationStart` | `deployment/scripts/start.sh` | 120 s | root | `systemctl enable` + `systemctl restart`, then waits for `active`. Dumps `systemctl status`/`journalctl` and fails if it never activates. |
 | 7 | `ValidateService` | `deployment/scripts/validate.sh` | 180 s | root | Bounded `GET /health` (200 + `status=healthy`), `/version` must equal the deployed `package.json` version, `/` must return the dashboard. |
@@ -127,12 +127,17 @@ build, and CodeDeploy never receives an artifact.
 **Network used by the build.** `npm ci` reaches `registry.npmjs.org`; the pinned
 Trivy binary is downloaded from GitHub releases by `deployment/ci/install_trivy.sh`
 (checksum-verified), and Trivy fetches its vulnerability database from
-`ghcr.io/aquasecurity/trivy-db` on first run. A CodeBuild project in a private
-subnet needs NAT or VPC endpoints for those hosts; the standard public project
-already has them. The database is cached in `/tmp/trivy-cache` for the build only.
+`ghcr.io/aquasecurity/trivy-db` on first run. All three are public internet hosts:
+AWS VPC endpoints only expose AWS services, so they cannot reach
+`registry.npmjs.org`, `github.com` or `ghcr.io`. A CodeBuild project in a private
+subnet therefore needs real internet egress (NAT gateway or HTTP proxy); a project
+in a public subnet with an internet gateway already has it. The database is cached
+in `/tmp/trivy-cache` for the build only. With no egress the build fails at the npm
+or Trivy step rather than skipping the scan.
 
 **Required CodeBuild image (for the future pipeline module):**
-`aws/codebuild/standard:7.0` (x86_64, Linux, Amazon Linux 2023 based),
+`aws/codebuild/standard:7.0` (x86_64, Linux, **Ubuntu-based** — this is the build
+container only, not the deployment target; the EC2 target stays Amazon Linux 2023),
 `type: LINUX_CONTAINER`, `computeType: SMALL` is sufficient,
 `privilegedMode: false` (no Docker build), `runtime-versions: nodejs: 22`.
 The build runs as root, so `/usr/local/bin` is writable for the Trivy binary.
@@ -248,8 +253,10 @@ unprivileged user, with `HOME=/var/lib/releaseguard` and
 
 Consequences to plan for:
 
-* The instance needs outbound HTTPS to `registry.npmjs.org`. A private subnet
-  without NAT/endpoint will fail the deployment at `AfterInstall`.
+* The instance needs real outbound HTTPS internet egress to `registry.npmjs.org`.
+  AWS VPC endpoints only expose AWS services and cannot reach the public npm
+  registry, so a private subnet needs a NAT gateway (or a proxy); without one the
+  deployment fails at `AfterInstall`.
 * Deployment time includes the registry round-trip (typically 20–40 s).
 * An offline strategy (vendored tarballs, a warm npm cache baked into the AMI, or
   shipping `node_modules` in the artifact) is **not implemented**. It is a
@@ -298,8 +305,11 @@ This is recorded as an open item rather than silently ignored.
 `validate.sh` is the deployment gate:
 
 1. `systemctl is-active --quiet releaseguard.service`.
-2. `GET http://127.0.0.1:8080/health` — up to **15 attempts × 2 s (30 s)**;
-   requires HTTP 200 **and** `"status":"healthy"`.
+2. `GET http://127.0.0.1:8080/health` — up to **15 attempts**, each bounded by
+   `curl --max-time 5` plus a 2 s sleep, so the worst case is
+   **15 × (5 + 2) = 105 s**, still inside the 180 s hook timeout. A healthy app
+   passes on the first attempt, because the sleep only runs after a failure.
+   Requires HTTP 200 **and** `"status":"healthy"`.
 3. `GET /version` — the reported `version` must equal the `version` in the
    deployed `/opt/uc03-app/package.json` (catches a stale or mismatched revision).
 4. `GET /` — must return 200 and contain `CampusEvents`.
@@ -352,7 +362,17 @@ developer machine. Two things are available instead:
 #    runuser/chown/install/npm/curl on PATH. Proves ordering, fresh-instance and
 #    idempotency logic. It is NOT evidence that a real EC2 deployment works.
 bash deployment/ci/hook_harness.sh
+
+# 8. Negative control for the fresh-instance ordering regression. The harness
+#    re-creates the pre-fix defect (ensure_dir before ensure_group) in its own
+#    copy of before_install.sh; the run MUST fail, which is what proves the
+#    regression check and the strict `install` stub actually have teeth.
+bash deployment/ci/hook_harness.sh --legacy-ordering   # expected: exit 1
 ```
+
+The mocked `install` rejects `-o`/`-g` for an account that does not exist, exactly
+as `install(1)` does, so a hook that assigns ownership before creating
+`releaseguard` fails in the harness instead of on a fresh EC2 instance.
 
 Individual safe paths can also be exercised by hand:
 

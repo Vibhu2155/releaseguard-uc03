@@ -27,14 +27,16 @@ require_node_22
 require_npm
 require_curl
 
-# npm needs a writable HOME for its cache when it runs as the service user.
-ensure_dir "$STATE_DIR" "$SERVICE_USER" "$SERVICE_GROUP" 0750
-
-# The service account must exist before the directories can be owned by it.
+# The service account must exist BEFORE any directory is assigned to it.
+# ensure_dir runs `install -d -o releaseguard -g releaseguard`, and install(1)
+# rejects an owner or group that does not exist, so on a fresh instance this
+# ordering is not cosmetic: creating the account first is what makes the calls
+# below succeed. Account first, always.
 ensure_group
 ensure_user
 
-# Re-assert ownership after the account exists (covers a user created above).
+# npm needs a writable HOME for its cache when it runs as the service user.
+# STATE_DIR is also the account's home directory (useradd --home-dir).
 ensure_dir "$STATE_DIR" "$SERVICE_USER" "$SERVICE_GROUP" 0750
 ensure_dir "$NPM_CACHE_DIR" "$SERVICE_USER" "$SERVICE_GROUP" 0750
 
