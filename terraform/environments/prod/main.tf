@@ -161,3 +161,18 @@ output "application_log_group_arn" {
   value = module.monitoring.application_log_group_arn
 }
 
+
+module "storage" {
+  source = "../../modules/storage"
+
+  bucket_name = "releaseguard-artifacts-398915901504"
+}
+
+output "artifact_bucket_name" {
+  value = module.storage.artifact_bucket_name
+}
+
+output "artifact_bucket_arn" {
+  value = module.storage.artifact_bucket_arn
+}
+
