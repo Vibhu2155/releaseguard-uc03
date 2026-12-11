@@ -1,0 +1,123 @@
+# CodeBuild buildspec for ReleaseGuard UC03 - CampusEvents.
+#
+# Pipeline position: Source -> Build (this file) -> Deploy (CodeDeploy blue/green).
+# Output artifact: BuildArtifact (a zip whose ROOT contains appspec.yml).
+#
+# Required CodeBuild project configuration (for the future pipeline module):
+#   image:      aws/codebuild/standard:7.0   (x86_64, Amazon Linux 2023 based)
+#   type:       LINUX_CONTAINER, computeType SMALL is enough
+#   runtime:    nodejs 22 (declared below; the image must provide it)
+#   privileges: privilegedMode is NOT required (no Docker build)
+#   role:       needs s3:PutObject on the pipeline artifact bucket, plus
+#               CloudWatch Logs permissions. No AWS API calls are made here.
+#
+# Everything in this file is fail-fast: there is no `|| true`, no `set +e` and
+# no skipped security step. If a test, an audit, a Trivy scan or a structural
+# check fails, the build fails and no artifact reaches CodeDeploy.
+#
+# Network: 'npm ci' reaches registry.npmjs.org, and Trivy downloads its
+# vulnerability database from ghcr.io/aquasecurity/trivy-db on first use (the
+# pinned binary itself comes from GitHub releases). A CodeBuild project in a
+# private subnet therefore needs NAT or VPC endpoints for those hosts; a
+# standard public CodeBuild project already has the access it needs.
+#
+# YAML parsing: the structural checks in deployment/scripts/verify_artifact.sh
+# use only bash, awk and grep, so no additional YAML library is installed here.
+
+version: 0.2
+
+env:
+  shell: /bin/bash
+  variables:
+    APP_DIR: application
+    ARTIFACT_DIR: deployment/build/staging
+    TRIVY_INSTALL_DIR: /usr/local/bin
+    TRIVY_CACHE_DIR: /tmp/trivy-cache
+  exported-variables:
+    - APP_VERSION
+    - RELEASE_COMMIT
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+    commands:
+      - set -Eeuo pipefail
+      - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      - echo "== Toolchain =="
+      - node --version
+      - npm --version
+      - bash --version | head -n 1
+      # The deployment contract is Node.js 22.x; fail loudly on a drifted image
+      # instead of producing an artifact that the EC2 runtime cannot run.
+      - node --version | grep -Eq '^v22\.' || { echo "Node.js 22.x is required by the deployment contract" >&2; exit 1; }
+      - echo "== Installing pinned Trivy =="
+      - bash deployment/ci/install_trivy.sh "$TRIVY_INSTALL_DIR"
+      - trivy --version
+
+  pre_build:
+    commands:
+      - set -Eeuo pipefail
+      - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      # Subshell: npm must run inside application/ without moving the build
+      # shell, so every later path stays relative to the source root.
+      - echo "== Installing dependencies (npm ci) =="
+      - ( cd "$APP_DIR" && npm ci --no-audit --no-fund )
+      - echo "== Automated tests (node:test + Supertest + process lifecycle) =="
+      - ( cd "$APP_DIR" && npm test )
+      - echo "== Dependency audit (fails on high or critical) =="
+      - ( cd "$APP_DIR" && npm audit --audit-level=high )
+      - echo "== Trivy scan for dependency vulnerabilities (HIGH, CRITICAL) =="
+      - >-
+        trivy fs
+        --scanners vuln
+        --severity HIGH,CRITICAL
+        --exit-code 1
+        --no-progress
+        --cache-dir "$TRIVY_CACHE_DIR"
+        --skip-dirs "$APP_DIR/node_modules"
+        .
+      - echo "== Trivy scan for committed secrets =="
+      - >-
+        trivy fs
+        --scanners secret
+        --exit-code 1
+        --no-progress
+        --cache-dir "$TRIVY_CACHE_DIR"
+        --skip-dirs ".git"
+        --skip-dirs "$APP_DIR/node_modules"
+        .
+
+  build:
+    commands:
+      - set -Eeuo pipefail
+      - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      # Verifies appspec.yml, hook paths, bash -n on every deployment script and
+      # LF line endings before anything is staged.
+      - echo "== Validating deployment scripts and AppSpec =="
+      - bash deployment/scripts/verify_artifact.sh
+      - echo "== Packaging the allowlisted artifact =="
+      - bash deployment/scripts/package_artifact.sh
+      - echo "== Verifying the staged artifact =="
+      - bash deployment/scripts/verify_artifact.sh --staging "$ARTIFACT_DIR"
+
+  post_build:
+    commands:
+      - set -Eeuo pipefail
+      - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      - APP_VERSION="$(node -p "require('./$ARTIFACT_DIR/release-manifest.json').version")"
+      - export APP_VERSION
+      - RELEASE_COMMIT="$(node -p "require('./$ARTIFACT_DIR/release-manifest.json').source.commit")"
+      - export RELEASE_COMMIT
+      - echo "== Build succeeded for $APP_VERSION at $RELEASE_COMMIT =="
+      - cat "$ARTIFACT_DIR/release-manifest.json"
+
+# The staging directory IS the artifact: CodeBuild zips it for CodePipeline, so
+# appspec.yml ends up at the zip root (not nested) and the directory structure
+# is preserved. S3 storage is handled by the pipeline action, using Member 1's
+# artifact bucket - no bucket is referenced or created here.
+artifacts:
+  name: BuildArtifact
+  base-directory: deployment/build/staging
+  files:
+    - '**/*'

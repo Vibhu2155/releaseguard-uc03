@@ -1,0 +1,86 @@
+; systemd unit for the ReleaseGuard UC03 CampusEvents application.
+;
+; Installed by deployment/scripts/install.sh (CodeDeploy AfterInstall) to
+; /etc/systemd/system/releaseguard.service, followed by `systemctl daemon-reload`.
+;
+; The application runs as the unprivileged releaseguard user. Nothing in this
+; unit requires root at runtime.
+;
+; ExecStart note: the deployment contract says "npm start". package.json maps
+; that to `node src/server.js`, so the executed process is identical, but
+; invoking node directly keeps systemd's main PID on the application itself.
+; With `npm start` the main PID would be the npm wrapper, SIGTERM would have to
+; be forwarded by npm, and the graceful 10s drain in src/server.js would be
+; unreliable. 'env' execs node in place, so the PID does not change and
+; /usr/bin or /usr/local/bin are both supported (before_install.sh verifies it).
+
+[Unit]
+Description=CampusEvents event portal (ReleaseGuard UC03)
+Documentation=https://github.com/Vibhu2155/releaseguard-uc03
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=releaseguard
+Group=releaseguard
+WorkingDirectory=/opt/uc03-app
+
+Environment=NODE_ENV=production
+Environment=PORT=8080
+Environment=HOST=0.0.0.0
+Environment=LOG_LEVEL=info
+Environment=NPM_CONFIG_UPDATE_NOTIFIER=false
+# Explicit PATH so '/usr/bin/env node' resolves identically whatever the image's
+# DefaultEnvironment says. Node.js must be installed system-wide at /usr/local/bin
+# or /usr/bin (dnf/RPM and NodeSource both do); an nvm-only install is invisible
+# to systemd and is rejected by before_install.sh before the unit is installed.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+
+ExecStart=/usr/bin/env node /opt/uc03-app/src/server.js
+
+Restart=on-failure
+RestartSec=5s
+# SIGTERM first: the app drains in-flight requests for up to 10s. TimeoutStopSec
+# is deliberately larger than that cap so systemd's SIGKILL never truncates a
+# healthy drain. KillMode=mixed signals only the main process, then the cgroup.
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=30
+
+# Both streams go to the agreed application log. 'append:' survives restarts
+# (plain 'file:' truncates on every start) and keeps the file readable by the
+# CloudWatch agent, which tails this path. Rotation is NOT handled here: the
+# CloudWatch agent ships the file and logrotate should be configured for it
+# (see deployment/README.md).
+StandardOutput=append:/var/log/releaseguard/application.log
+StandardError=append:/var/log/releaseguard/application.log
+SyslogIdentifier=releaseguard
+
+# LogsDirectory creates /var/log/releaseguard owned by releaseguard and keeps
+# it writable under ProtectSystem=strict.
+LogsDirectory=releaseguard
+LogsDirectoryMode=0750
+
+# --- Hardening ---------------------------------------------------------------
+# The application is stateless: it reads its own files and writes only its log.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+# Local packaging output. Never committed, never packaged.
+build/
+
+# Downloaded tooling (pinned Trivy binary used by the CI helper).
+tools/
