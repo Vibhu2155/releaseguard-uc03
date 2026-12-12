@@ -281,7 +281,12 @@ if [ -f "$APPSPEC" ]; then
   HOOK_FIELDS="$(awk '
     /^hooks:[[:space:]]*$/ { inhooks = 1; next }
     inhooks && /^[^[:space:]#]/ { inhooks = 0 }
-    inhooks && /^[[:space:]]{2}[A-Za-z]+:[[:space:]]*$/ {
+    # Use two explicit character classes for compatibility with older AWK
+    # implementations that lack POSIX interval-expression support.
+    # The historical {2} expression reproduced the five false missing-hook
+    # errors observed in CodeBuild build b43fc22e under original-awk 20121220.
+    # The exact AWK implementation used by the failed AWS build is unconfirmed.
+    inhooks && /^[[:space:]][[:space:]][A-Za-z]+:[[:space:]]*$/ {
       hook = $0
       sub(/^[[:space:]]+/, "", hook)
       sub(/:.*$/, "", hook)
