@@ -1,0 +1,14 @@
+# Line endings: these files are consumed on Linux (CodeDeploy agent, bash,
+# systemd). CRLF here produces "\r: command not found" and YAML parse errors
+# that only show up on the instance, so force LF for this subtree.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.service text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+
+# Shell scripts are executed directly by the CodeDeploy agent.
+*.sh text eol=lf diff=shell

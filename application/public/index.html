@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CampusEvents · College Event Portal</title>
+  <meta name="description" content="CampusEvents is a college event discovery portal: browse hackathons, cultural nights, workshops and sports meets across campus." />
+  <meta name="color-scheme" content="light" />
+  <meta name="theme-color" content="#12142e" />
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="shell site-header__inner">
+      <a class="brand" href="/" aria-label="CampusEvents home">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" focusable="false">
+            <defs>
+              <linearGradient id="brand-gradient" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#8b7bff" />
+                <stop offset="100%" stop-color="#22d3ee" />
+              </linearGradient>
+            </defs>
+            <rect x="0" y="0" width="40" height="40" rx="12" fill="url(#brand-gradient)" />
+            <path d="M12 14h16a2 2 0 0 1 2 2v2.2a3 3 0 0 0 0 5.6V26a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2v-2.2a3 3 0 0 0 0-5.6V16a2 2 0 0 1 2-2Z" fill="#10132b" />
+            <path d="M16 19h8M16 24h5" stroke="#8b7bff" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </span>
+        <span class="brand__text">
+          <span class="brand__name">CampusEvents</span>
+          <span class="brand__tagline">College Event Portal</span>
+        </span>
+      </a>
+
+      <nav class="site-nav" id="primary-nav" aria-label="Primary">
+        <a href="#events">Events</a>
+        <a href="#categories">Categories</a>
+        <a href="#about">How it ships</a>
+        <a href="/health" target="_blank" rel="noopener">API health</a>
+      </nav>
+
+      <div class="site-header__meta">
+        <span class="status-pill" id="health-pill" data-state="pending">
+          <span class="status-pill__dot" aria-hidden="true"></span>
+          <span class="status-pill__label" id="health-label">Checking API</span>
+        </span>
+        <span class="release-badge" id="release-badge" title="Current application release">
+          <span class="release-badge__dot" aria-hidden="true"></span>
+          <span id="release-badge-text">v—</span>
+        </span>
+        <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+          <span class="nav-toggle__bars" aria-hidden="true"></span>
+          <span class="visually-hidden">Toggle navigation</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="shell hero__inner">
+        <div class="hero__copy">
+          <p class="eyebrow">
+            <span class="eyebrow__dot" aria-hidden="true"></span>
+            Release <span id="hero-release">—</span> · Spring 2027 semester
+          </p>
+          <h1 id="hero-title">Every campus event,<br /><span class="hero__accent">in one place.</span></h1>
+          <p class="hero__lead">
+            Hackathons, cultural nights, workshops and sports meets — collected in a single dashboard.
+            Filter by category, open any event for the full brief, and watch the release badge: this portal
+            is shipped through a blue-green pipeline.
+          </p>
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="#events">
+              Browse events
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </a>
+            <a class="btn btn--ghost" href="#about">How releases work</a>
+          </div>
+
+          <dl class="hero__stats">
+            <div class="stat">
+              <dt>Upcoming events</dt>
+              <dd id="stat-events">—</dd>
+            </div>
+            <div class="stat">
+              <dt>Categories</dt>
+              <dd id="stat-categories">—</dd>
+            </div>
+            <div class="stat">
+              <dt>Next up</dt>
+              <dd id="stat-next">—</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero__visual">
+          <img
+            src="/assets/hero-illustration.svg"
+            width="560"
+            height="440"
+            alt="Illustration of a campus calendar with event tickets"
+            loading="eager"
+            decoding="async"
+          />
+          <div class="hero__chip">
+            <span class="hero__chip-label">Deployment</span>
+            <span class="hero__chip-value">Blue-green</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="events" aria-labelledby="events-title">
+      <div class="shell">
+        <div class="section__head">
+          <div class="section__intro">
+            <p class="eyebrow eyebrow--muted">Spring 2027</p>
+            <h2 id="events-title">Upcoming events</h2>
+            <p class="section__lead">
+              Fictional events across five categories, served live from the CampusEvents API.
+            </p>
+          </div>
+          <label class="sort-control" for="sort-select">
+            <span class="sort-control__label">Sort by</span>
+            <select class="select" id="sort-select">
+              <option value="date-asc">Soonest first</option>
+              <option value="date-desc">Latest first</option>
+              <option value="title-asc">Title A–Z</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="toolbar" id="categories">
+          <div class="filters" id="category-filters" role="group" aria-label="Filter events by category"></div>
+          <p class="result-count" id="result-count" role="status" aria-live="polite">Loading events…</p>
+        </div>
+
+        <div class="state state--error" id="error-state" hidden>
+          <h3 class="state__title">We could not load the events</h3>
+          <p class="state__text" id="error-message">The CampusEvents API did not respond.</p>
+          <button type="button" class="btn btn--primary" id="retry-button">Try again</button>
+        </div>
+
+        <div class="event-grid" id="event-grid" aria-busy="true"></div>
+
+        <div class="state state--empty" id="empty-state" hidden>
+          <h3 class="state__title">Nothing in this category yet</h3>
+          <p class="state__text">Try a different filter — the full semester calendar is one click away.</p>
+          <button type="button" class="btn btn--ghost" id="reset-filters">Show all events</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--about" id="about" aria-labelledby="about-title">
+      <div class="shell">
+        <div class="section__head">
+          <div class="section__intro">
+            <p class="eyebrow eyebrow--muted">ReleaseGuard · UC03</p>
+            <h2 id="about-title">Built to ship without downtime</h2>
+            <p class="section__lead">
+              CampusEvents is the demonstration application for a blue-green CI/CD pipeline on AWS:
+              an Auto Scaling Group behind an Application Load Balancer, provisioned with Terraform.
+            </p>
+          </div>
+        </div>
+
+        <div class="info-grid">
+          <article class="info-card">
+            <h3>Stateless by design</h3>
+            <p>
+              Events ship with the release and nothing is written to local disk, so every instance in the
+              group can answer any request.
+            </p>
+          </article>
+          <article class="info-card">
+            <h3>Health before traffic</h3>
+            <p>
+              The load balancer polls <code>/health</code>, which answers from memory with no database and
+              no outbound call.
+            </p>
+          </article>
+          <article class="info-card">
+            <h3>One release number</h3>
+            <p>
+              A single version in <code>package.json</code> drives the API, the header badge and the footer,
+              so a blue-green swap is easy to verify.
+            </p>
+          </article>
+          <article class="info-card info-card--planned">
+            <span class="tag">Planned</span>
+            <h3>Next release</h3>
+            <p>
+              Event search, a registration flow and a refreshed visual pass are scheduled for the next
+              application release.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell site-footer__inner">
+      <div class="site-footer__brand">
+        <span class="brand__mark brand__mark--sm" aria-hidden="true">
+          <svg viewBox="0 0 40 40" focusable="false">
+            <rect x="0" y="0" width="40" height="40" rx="12" fill="#1c1f45" />
+            <path d="M12 14h16a2 2 0 0 1 2 2v2.2a3 3 0 0 0 0 5.6V26a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2v-2.2a3 3 0 0 0 0-5.6V16a2 2 0 0 1 2-2Z" fill="#8b7bff" />
+          </svg>
+        </span>
+        <div>
+          <p class="site-footer__name">CampusEvents</p>
+          <p class="site-footer__meta">College event portal · Release <span id="footer-release">—</span></p>
+        </div>
+      </div>
+
+      <nav class="site-footer__nav" aria-label="Footer">
+        <a href="#events">Events</a>
+        <a href="#about">Releases</a>
+        <a href="/version">/version</a>
+        <a href="/api/events">/api/events</a>
+      </nav>
+
+      <p class="site-footer__credit">
+        Powered by <strong>ReleaseGuard</strong>
+        <span class="site-footer__sub">Blue-green CI/CD · UC03</span>
+      </p>
+    </div>
+  </footer>
+
+  <dialog class="dialog" id="event-dialog" aria-labelledby="dialog-title">
+    <div class="dialog__inner">
+      <button type="button" class="dialog__close" id="dialog-close">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+        </svg>
+        <span class="visually-hidden">Close event details</span>
+      </button>
+
+      <p class="chip" id="dialog-category">—</p>
+      <h2 class="dialog__title" id="dialog-title">—</h2>
+      <p class="dialog__summary" id="dialog-summary"></p>
+
+      <dl class="detail-grid">
+        <div class="detail">
+          <dt>Date</dt>
+          <dd id="dialog-date">—</dd>
+        </div>
+        <div class="detail">
+          <dt>Time</dt>
+          <dd id="dialog-time">—</dd>
+        </div>
+        <div class="detail">
+          <dt>Venue</dt>
+          <dd id="dialog-venue">—</dd>
+        </div>
+        <div class="detail">
+          <dt>Organiser</dt>
+          <dd id="dialog-organizer">—</dd>
+        </div>
+      </dl>
+
+      <h3 class="dialog__subhead">About this event</h3>
+      <p class="dialog__body" id="dialog-description"></p>
+
+      <h3 class="dialog__subhead">Highlights</h3>
+      <ul class="highlight-list" id="dialog-highlights"></ul>
+
+      <div class="dialog__foot">
+        <p class="dialog__seats" id="dialog-seats"></p>
+        <p class="dialog__note">
+          Registration opens in the next release. You are viewing release
+          <span id="dialog-release">—</span>.
+        </p>
+        <button type="button" class="btn btn--primary" id="dialog-done">Back to events</button>
+      </div>
+    </div>
+  </dialog>
+
+  <template id="tpl-icon-calendar">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M7 3v3M17 3v3M4 9.5h16M5.5 6h13a1.5 1.5 0 0 1 1.5 1.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18V7.5A1.5 1.5 0 0 1 5.5 6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  </template>
+
+  <template id="tpl-icon-clock">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+      <path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  </template>
+
+  <template id="tpl-icon-pin">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M12 21s6.5-5.6 6.5-10.2A6.5 6.5 0 0 0 5.5 10.8C5.5 15.4 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+      <circle cx="12" cy="10.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6" />
+    </svg>
+  </template>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

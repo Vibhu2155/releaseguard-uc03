@@ -1,0 +1,7 @@
+# Generated measurement evidence (CSV runs and local mock-server verification).
+# Kept out of Git: the CSV files are demo artefacts, not source.
+evidence/
+
+# Python bytecode from local syntax checks.
+__pycache__/
+*.pyc

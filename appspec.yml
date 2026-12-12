@@ -1,0 +1,132 @@
+# CodeDeploy AppSpec for ReleaseGuard UC03 - EC2/On-Premises, Linux.
+#
+# Target: Amazon Linux 2023, x86_64, Node.js 22.x, systemd.
+# Artifact root (built by buildspec.yml / deployment/scripts/package_artifact.sh):
+#   appspec.yml
+#   application/...
+#   deployment/scripts/...  deployment/systemd/...
+#   release-manifest.json
+#
+# This file must sit at the ROOT of the deployment archive. CodeDeploy reads it
+# from there and resolves both `source:` paths and hook `location:` values
+# relative to that same root.
+
+version: 0.0
+os: linux
+
+# Lifecycle order for EC2/On-Premises (simplified):
+#   ApplicationStop -> DownloadBundle -> BeforeInstall -> Install
+#   -> AfterInstall -> ApplicationStart -> ValidateService
+#
+# DownloadBundle and Install are performed by the CodeDeploy agent:
+#   * DownloadBundle extracts the revision into
+#     /opt/codedeploy-agent/deployment-root/<deployment-group>/<deployment-id>/deployment-archive
+#   * Install copies the `files` mappings and applies `permissions`
+# Only ApplicationStop runs before that bundle exists. Every other hook runs
+# from the extracted bundle, which carries its own copy of deployment/scripts.
+
+files:
+  # The CONTENTS of application/ land in /opt/uc03-app, so the instance gets
+  # /opt/uc03-app/package.json - never /opt/uc03-app/application/package.json.
+  # The allowlisted artifact contains no node_modules: dependencies are
+  # installed on the instance by AfterInstall (deployment/scripts/install.sh).
+  - source: application/
+    destination: /opt/uc03-app
+
+  # Lifecycle hooks, the systemd unit and the release manifest. Kept outside the
+  # application tree so a rollback can replace the application without losing
+  # the deployment tooling. Hooks are executed from the bundle, not from here;
+  # this copy lets an operator re-run a hook by hand on the instance.
+  - source: deployment/
+    destination: /opt/releaseguard/deployment
+
+  - source: release-manifest.json
+    destination: /opt/releaseguard
+
+# Declared ONCE, as a sibling of `files:` - not repeated inside each mapping.
+# This is the documented form: the setting is scoped to the whole files section
+# and applies to every mapping. OVERWRITE (rather than the DISALLOW default)
+# keeps repeat deployments, rollbacks and manually repaired instances working:
+# those leave files at the destination that were not part of the previous
+# successful deployment, which DISALLOW would reject.
+#
+# deployment/scripts/verify_artifact.sh enforces the single top-level form and
+# rejects a per-mapping copy.
+file_exists_behavior: OVERWRITE
+
+# Applied by the Install event: AFTER the file copy, BEFORE AfterInstall, and
+# therefore before any hook that needs them. This block CANNOT make the hook
+# scripts executable - hooks run from the extracted bundle, whose mode bits come
+# from the archive (package_artifact.sh chmods them to 0755 before zipping).
+# What it does is normalise the installed copy: application files owned by root
+# and readable by the service group, so a compromised service cannot rewrite its
+# own code. install.sh re-applies the same policy after npm ci.
+#
+# `type` is a SEQUENCE, always - `type: file` is rejected by the agent with
+#   "permissions[0].type: invalid type: string 'file', expected a sequence"
+# (deployment d-207QKN66M failed this way on both instances). Valid elements are
+# `file` and `directory`, and one entry may list both to cover a mixed tree.
+# deployment/ci/validate_appspec.py enforces the sequence shape structurally.
+permissions:
+  - object: /opt/releaseguard/deployment/scripts
+    pattern: "*.sh"
+    mode: "0755"
+    owner: root
+    group: root
+    type:
+      - file
+  - object: /opt/uc03-app
+    pattern: "**"
+    mode: "0640"
+    owner: root
+    group: releaseguard
+    type:
+      - file
+  - object: /opt/uc03-app
+    pattern: "**"
+    mode: "0750"
+    owner: root
+    group: releaseguard
+    type:
+      - directory
+
+# Hook locations are RELATIVE to the revision bundle root. That is the documented
+# form, and it is also the only form that works for ApplicationStop, which the
+# agent runs from the PREVIOUS revision's bundle. Absolute paths are rejected by
+# deployment/scripts/verify_artifact.sh.
+hooks:
+  # Stops releaseguard.service on the OLD revision. CodeDeploy executes the
+  # previous successful revision's copy of this script and skips the hook
+  # entirely on a first deployment, so it must not depend on the new revision
+  # already being on disk.
+  ApplicationStop:
+    - location: deployment/scripts/stop.sh
+      timeout: 60
+      runas: root
+
+  # Runtime prerequisites, service account, directories, log file. Runs BEFORE
+  # Install copies the new revision, so it may only touch host state.
+  BeforeInstall:
+    - location: deployment/scripts/before_install.sh
+      timeout: 180
+      runas: root
+
+  # npm ci --omit=dev, ownership hardening, systemd unit installation and
+  # daemon-reload. Runs after Install has copied the revision.
+  AfterInstall:
+    - location: deployment/scripts/install.sh
+      timeout: 600
+      runas: root
+
+  # systemctl enable + restart, then wait for 'active'.
+  ApplicationStart:
+    - location: deployment/scripts/start.sh
+      timeout: 120
+      runas: root
+
+  # Bounded /health, /version and / checks. A non-zero exit fails the
+  # deployment and lets CodeDeploy roll back to the previous revision.
+  ValidateService:
+    - location: deployment/scripts/validate.sh
+      timeout: 180
+      runas: root
