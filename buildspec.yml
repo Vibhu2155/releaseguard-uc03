@@ -8,7 +8,9 @@
 #               it is NOT Amazon Linux 2023 - the build container is Ubuntu, the
 #               deployed target on EC2 is AL2023. They are separate concerns.)
 #   type:       LINUX_CONTAINER, computeType SMALL is enough
-#   runtime:    nodejs 22 (declared below; the image must provide it)
+#   runtime:    nodejs 22 + python 3.11 (both declared below; the image must
+#               provide them). Python is only needed by the CI-only AppSpec
+#               schema validator, never by the deployed application.
 #   privileges: privilegedMode is NOT required (no Docker build)
 #   role:       needs s3:PutObject on the pipeline artifact bucket, plus
 #               CloudWatch Logs permissions. No AWS API calls are made here.
@@ -33,8 +35,20 @@
 # registry.npmjs.org. Without egress the build fails at the npm or Trivy step -
 # it is never skipped.
 #
-# YAML parsing: the structural checks in deployment/scripts/verify_artifact.sh
-# use only bash, awk and grep, so no additional YAML library is installed here.
+# YAML parsing: deployment/ci/validate_appspec.py parses appspec.yml with PyYAML
+# and validates the CodeDeploy schema structurally, because a `type: file` scalar
+# is valid YAML but invalid to CodeDeploy - that exact defect failed deployment
+# d-207QKN66M in BeforeInstall. PyYAML is pinned to 6.0.1 and installed in the
+# install phase below; it is CI-only, since the validator lives in deployment/ci/
+# and is never staged into the deployment artifact.
+#
+# ONE interpreter: `python3` is declared as 3.11 in runtime-versions below, the
+# install phase asserts that exact minor version, installs PyYAML with
+# `python3 -m pip`, and every validator call (verify_artifact.sh,
+# test_appspec_validation.sh) also invokes `python3`. There is no second
+# interpreter and no virtualenv, so the PyYAML that gets installed is the PyYAML
+# that gets imported. If the image ever stops shipping 3.11 the build fails at
+# the assertion instead of validating with a different runtime.
 
 version: 0.2
 
@@ -53,19 +67,39 @@ phases:
   install:
     runtime-versions:
       nodejs: 22
+      # Needed only by the CI-only AppSpec schema validator (PyYAML 6.0.1).
+      # Declaring it here puts 3.11 first on PATH, so `python3` below and every
+      # `python3` inside deployment/ci/ resolve to the same interpreter.
+      python: 3.11
     commands:
       - set -Eeuo pipefail
       - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
       - echo "== Toolchain =="
       - node --version
       - npm --version
+      - python3 --version
       - bash --version | head -n 1
       # The deployment contract is Node.js 22.x; fail loudly on a drifted image
       # instead of producing an artifact that the EC2 runtime cannot run.
       - node --version | grep -Eq '^v22\.' || { echo "Node.js 22.x is required by the deployment contract" >&2; exit 1; }
+      # PyYAML 6.0.1 ships wheels for CPython 3.11 and is what this build was
+      # validated against. Pinning the interpreter keeps `python3 -m pip` and the
+      # validator's `python3` provably identical.
+      - python3 --version | grep -Eq '^Python 3\.11\.' || { echo "Python 3.11.x is required for the pinned PyYAML CI dependency" >&2; exit 1; }
+      - python3 -c 'import sys; print("interpreter:", sys.executable)'
       - echo "== Installing pinned Trivy =="
       - bash deployment/ci/install_trivy.sh "$TRIVY_INSTALL_DIR"
       - trivy --version
+      # PyYAML backs deployment/ci/validate_appspec.py, which parses appspec.yml
+      # and validates the CodeDeploy schema. Pinned so the gate cannot change
+      # behaviour under the pipeline; CI-only, never shipped to an instance.
+      - echo "== Installing pinned PyYAML for AppSpec schema validation =="
+      - python3 -m pip --version
+      - python3 -m pip install --quiet --disable-pip-version-check "pyyaml==6.0.1"
+      - python3 -c 'import yaml, sys; print("PyYAML", yaml.__version__, "on", sys.version.split()[0])'
+      # Fail here, not in the build phase, if the module landed somewhere the
+      # validator's interpreter cannot see.
+      - python3 -c 'import yaml; assert yaml.__version__ == "6.0.1", yaml.__version__' || { echo "PyYAML 6.0.1 is not importable by python3" >&2; exit 1; }
 
   pre_build:
     commands:
@@ -108,6 +142,8 @@ phases:
       # LF line endings before anything is staged.
       - echo "== Validating deployment scripts and AppSpec =="
       - bash deployment/scripts/verify_artifact.sh
+      - echo "== AppSpec schema regression tests =="
+      - bash deployment/ci/test_appspec_validation.sh
       - echo "== Packaging the allowlisted artifact =="
       - bash deployment/scripts/package_artifact.sh
       - echo "== Verifying the staged artifact =="

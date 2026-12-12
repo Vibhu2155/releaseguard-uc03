@@ -376,11 +376,55 @@ bash deployment/ci/hook_harness.sh
 #    copy of before_install.sh; the run MUST fail, which is what proves the
 #    regression check and the strict `install` stub actually have teeth.
 bash deployment/ci/hook_harness.sh --legacy-ordering   # expected: exit 1
+
+# 9. AppSpec schema regression tests (temp fixtures only, see below)
+bash deployment/ci/test_appspec_validation.sh
 ```
 
 The mocked `install` rejects `-o`/`-g` for an account that does not exist, exactly
 as `install(1)` does, so a hook that assigns ownership before creating
 `releaseguard` fails in the harness instead of on a fresh EC2 instance.
+
+### AppSpec schema validation (CI dependency)
+
+`deployment/scripts/verify_artifact.sh` validates `appspec.yml` **structurally** at
+three points: the repository source, the staged artifact, and the generated zip
+(the archive's `appspec.yml` is extracted to a temp dir and re-validated, so a
+stale or hand-edited copy inside a zip fails even when the working tree is valid).
+
+The schema check is `deployment/ci/validate_appspec.py`, which parses the document
+with **PyYAML, pinned to 6.0.1**. A generic parser is not enough on its own: `type: file`
+is perfectly valid YAML and only invalid against the CodeDeploy schema — which is
+exactly how deployment `d-207QKN66M` reached `BeforeInstall` on both instances and
+then failed with `permissions[0].type: invalid type: string 'file', expected a
+sequence`. The validator therefore checks field names, value types, allowed
+enumerations (`type` elements are `file`/`directory`), required keys, relative hook
+locations and integer hook timeouts.
+
+* **Why a dependency:** no YAML parser ships with bash/awk, and grepping for the
+  word `type` cannot distinguish a scalar from a sequence.
+* **How it is installed:** `buildspec.yml` runs
+  `python3 -m pip install --quiet --disable-pip-version-check "pyyaml==6.0.1"` in
+  the `install` phase. Locally, Ubuntu's `python3-yaml` package provides 6.0.1.
+* **Where it is not:** PyYAML is CI-only. The validator lives under `deployment/ci/`,
+  which `package_artifact.sh` never stages, so neither the script nor the
+  dependency reaches an EC2 instance. If PyYAML is missing the validator
+  **fails closed** — it never silently skips the check.
+
+Regression tests for the gate itself (every fixture is a temp file; the real
+AppSpec, the staging tree and the packaged zip are never modified):
+
+```bash
+bash deployment/ci/test_appspec_validation.sh
+```
+
+Twelve checks, all negative cases asserting a nonzero exit *and* a diagnostic that
+names the offending entry: the corrected AppSpec is accepted; the AppSpec from
+commit `60b0ed5` is rejected; a scalar `type:` in each of the three permission
+entries is rejected; an unsupported element, an empty sequence, an entry without
+`object` and a non-sequence `permissions` section are rejected; and a zip whose
+`appspec.yml` carries the defect fails archive validation while a zip built from
+the valid staging tree passes.
 
 Individual safe paths can also be exercised by hand:
 
@@ -408,6 +452,7 @@ bash deployment/scripts/start.sh            # "must run as root"
 | `npm ci` as `releaseguard` on EC2 | requires the account + directories | `sudo -u releaseguard npm ci --omit=dev` on a test instance |
 | `TimeoutStopSec` behaviour under load | needs systemd | `systemctl stop` during a request burst |
 | Trivy scan of *installed* `node_modules` | scans the lockfile, not the installed tree | `trivy rootfs`/`image` scan once an AMI exists |
+| CodeDeploy accepting the AppSpec | the schema gate proves the document matches the documented EC2/Linux structure, not that agent 2.1.4 accepts every value | a real deployment that reaches `BeforeInstall` and beyond (the exact failure this gate now prevents is `d-207QKN66M`) |
 | Archive mode bits on this workstation | the repo lives on a DrvFs mount where every file reports `0777` and `chmod` is a no-op, so the local zip shows `0777` for all 20 entries | build the artifact on Linux (CodeBuild does); `package_artifact.sh` sets `0755`/`0644` explicitly and `verify_artifact.sh` asserts the hook bits |
 
 ---

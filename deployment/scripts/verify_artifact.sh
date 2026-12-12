@@ -69,6 +69,15 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+# Scratch space for files extracted out of the zip. Removed on exit.
+TMP_DIR=""
+cleanup_tmp() {
+  if [ -n "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup_tmp EXIT
+
 problems=0
 
 ok() { printf '  ok    %s\n' "$*"; }
@@ -150,6 +159,55 @@ if [ -f "$UNIT_SOURCE" ]; then
 else
   bad "deployment/systemd/${SERVICE_NAME} is missing"
 fi
+
+# ---------------------------------------------------------------------------
+section "appspec.yml schema (structural)"
+# ---------------------------------------------------------------------------
+
+# Parsed, not grepped. `type: file` is valid YAML and only invalid against the
+# CodeDeploy schema - which is exactly how deployment d-207QKN66M failed on both
+# instances:
+#   permissions[0].type: invalid type: string 'file', expected a sequence
+# The validator lives in deployment/ci/ because it is CI-only tooling: neither it
+# nor its PyYAML dependency is ever staged into the deployment artifact.
+APPSPEC_VALIDATOR="${SCRIPT_DIR}/../ci/validate_appspec.py"
+APPSPEC_SCHEMA_READY=0
+
+if ! command -v python3 >/dev/null 2>&1; then
+  bad "python3 is required to validate the AppSpec schema structurally"
+elif [ ! -f "$APPSPEC_VALIDATOR" ]; then
+  bad "deployment/ci/validate_appspec.py is missing; the AppSpec schema cannot be checked"
+elif ! python3 -c 'import yaml' >/dev/null 2>&1; then
+  bad "PyYAML is missing; install the pinned CI dependency with 'python3 -m pip install pyyaml==6.0.1'"
+else
+  APPSPEC_SCHEMA_READY=1
+  ok "AppSpec schema validator ready (python3 + PyYAML $(python3 -c 'import yaml; print(yaml.__version__)'))"
+fi
+
+# validate_appspec <label> <path>
+validate_appspec() {
+  local label="$1" file="$2" output status=0
+
+  if [ "$APPSPEC_SCHEMA_READY" -ne 1 ]; then
+    bad "AppSpec schema not validated for ${label} (validator unavailable)"
+    return 0
+  fi
+
+  if [ ! -f "$file" ]; then
+    bad "AppSpec schema not validated for ${label}: ${file} does not exist"
+    return 0
+  fi
+
+  output="$(python3 "$APPSPEC_VALIDATOR" "$file" 2>&1)" || status=$?
+  if [ "$status" -eq 0 ]; then
+    ok "AppSpec schema valid (${label})"
+  else
+    bad "AppSpec schema invalid (${label})"
+    printf '%s\n' "$output" >&2
+  fi
+}
+
+validate_appspec "repository source" "$APPSPEC"
 
 # ---------------------------------------------------------------------------
 section "appspec.yml file mappings"
@@ -382,6 +440,10 @@ deployment/systemd/releaseguard.service"
       fi
     done
 
+    # The staged tree is what CodeBuild zips, so its appspec.yml must be
+    # schema-valid on its own - not merely identical to a valid repository copy.
+    validate_appspec "staged artifact" "${STAGING_DIR}/appspec.yml"
+
     # The artifact must carry exactly the runtime files. CI-only tooling and
     # test helpers never run on the instance, so shipping them would only add
     # attack surface and confuse the deployment review.
@@ -578,6 +640,29 @@ PY
       ok "zip contains the expected deployment archive"
     else
       bad "zip inspection failed"
+    fi
+
+    # The archive CodeDeploy actually receives must be schema-valid even when the
+    # repository copy is: a stale or hand-edited appspec.yml inside the ZIP would
+    # otherwise only surface as a failed deployment on an instance.
+    TMP_DIR="$(mktemp -d)"
+    if python3 - "$ZIP_FILE" "${TMP_DIR}/appspec.yml" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    try:
+        data = archive.read("appspec.yml")
+    except KeyError:
+        sys.exit(1)
+
+with open(sys.argv[2], "wb") as handle:
+    handle.write(data)
+PY
+    then
+      validate_appspec "zip archive" "${TMP_DIR}/appspec.yml"
+    else
+      bad "could not extract appspec.yml from the zip for schema validation"
     fi
   fi
 fi

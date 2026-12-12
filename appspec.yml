@@ -61,25 +61,34 @@ file_exists_behavior: OVERWRITE
 # What it does is normalise the installed copy: application files owned by root
 # and readable by the service group, so a compromised service cannot rewrite its
 # own code. install.sh re-applies the same policy after npm ci.
+#
+# `type` is a SEQUENCE, always - `type: file` is rejected by the agent with
+#   "permissions[0].type: invalid type: string 'file', expected a sequence"
+# (deployment d-207QKN66M failed this way on both instances). Valid elements are
+# `file` and `directory`, and one entry may list both to cover a mixed tree.
+# deployment/ci/validate_appspec.py enforces the sequence shape structurally.
 permissions:
   - object: /opt/releaseguard/deployment/scripts
     pattern: "*.sh"
     mode: "0755"
     owner: root
     group: root
-    type: file
+    type:
+      - file
   - object: /opt/uc03-app
     pattern: "**"
     mode: "0640"
     owner: root
     group: releaseguard
-    type: file
+    type:
+      - file
   - object: /opt/uc03-app
     pattern: "**"
     mode: "0750"
     owner: root
     group: releaseguard
-    type: directory
+    type:
+      - directory
 
 # Hook locations are RELATIVE to the revision bundle root. That is the documented
 # form, and it is also the only form that works for ApplicationStop, which the
