@@ -143,6 +143,29 @@ The failure *count* therefore says nothing on its own about outage *duration*.
 For the demonstration, pair the percentage with the raw CSV (which shows *when*
 failures happened) and with the ALB/CodeDeploy event history.
 
+**A failed probe is not automatically downtime.** This tool observes from one
+client, outside AWS. When a probe fails it means *this client* did not get a
+usable answer on that request — the connection timed out, was refused, or
+returned an error. That is a fact about the probe, not proof that production
+stopped serving everyone. A failure only becomes a downtime claim after it is
+correlated with AWS evidence:
+
+- ALB metrics — `TargetResponseTime`, `HTTPCode_Target_5XX_Count`,
+  `UnHealthyHostCount` for the same minutes;
+- target-group health history (did targets actually leave `healthy`?);
+- the CodeDeploy deployment event timeline (was traffic being switched?).
+
+The V1 baseline is the worked example: 203 health probes, 196 successful, 7
+timeouts, **no 5xx responses at all**, and the cause of the timeouts is still
+unconfirmed pending exactly that correlation. It is reported as "196 of 203
+client probes succeeded", not as an outage.
+
+**Zero failures is not a guarantee either.** An absence of failed samples means
+no *sample* failed. An outage shorter than the sampling cadence, or one that only
+affects some clients, can fall entirely between probes. Never restate a 100 %
+observed success rate as "zero downtime" or "100 % availability"; state the
+sample count, the cadence and the window, and let the raw CSV carry the rest.
+
 **Redirects are not followed.** `urllib` follows 3xx responses by default; here
 the redirect handler is replaced so a 3xx is recorded as a failed probe
 (`health_error=http 301`, `http 302`, ...) rather than silently resolving to a

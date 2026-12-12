@@ -1,8 +1,17 @@
 # ReleaseGuard UC03 — V2 and V3 release plan
 
-Status: **plan only.** Nothing in this document is implemented. V1 (CampusEvents
-1.0.0) remains the current and only released revision. V2 and V3 are separate,
-reviewed feature branches; neither is merged.
+Status: **V1 released, V2 and V3 planned only.** V1 (CampusEvents 1.0.0) is
+publicly accessible, served from the corrected artifact built from commit
+`d9f3f28`. **Nothing in V2 or V3 is implemented**: no branch, no code, no
+deployment, and no automatic rollback has been demonstrated.
+
+| Release | Version | State |
+| --- | --- | --- |
+| V1 | 1.0.0 | **Publicly accessible** from artifact `d9f3f28` (reported by Member 1). Formal P0 closure of failed deployment `d-207QKN66M` still awaits Member 1's recorded redeployment evidence. |
+| V2 | 2.0.0 | **Planned** — §2. Not implemented. |
+| V3 | 3.0.0 | **Planned** — §3. Not implemented. Automatic rollback is a design assumption until §3.6 is satisfied by real AWS evidence. |
+
+V2 and V3 will be separate, reviewed feature branches; neither is merged.
 
 Related documents: `deployment/README.md` (deployment contract), `scripts/README.md`
 (availability measurement), `docs/integration-checklist.md` (evidence checklist).
@@ -17,8 +26,8 @@ deployment time:
 
 | Release | Version | Purpose | Outcome |
 | --- | --- | --- | --- |
-| V1 | 1.0.0 | Baseline: event dashboard, filters, details, health/version APIs. | Released, currently in production. |
-| V2 | 2.0.0 | Known-good change: visibly different UI, proves a real release moved traffic. | Released, becomes the rollback target. |
+| V1 | 1.0.0 | Baseline: event dashboard, filters, details, health/version APIs. | Released and publicly accessible (artifact from `d9f3f28`); P0 closure pending Member 1 evidence. |
+| V2 | 2.0.0 | Known-good change: visibly different UI, proves a real release moved traffic. | **Planned outcome:** once released, V2 becomes the rollback target that V3 is rolled back to. It has not been released. |
 | V3 | 3.0.0 | Deliberately failing revision: proves the validation gate and automatic rollback. | Must **not** reach production traffic. |
 
 V2 proves *a release works*. V3 proves *a bad release is caught*. Without V2
@@ -111,25 +120,45 @@ deploy is worse than no V2: it produces a source revision nobody can release.
 
 ### 2.6 Measurement plan around the V2 deployment
 
-Run `scripts/measure_availability.py` against the ALB in three phases, with
-distinct labels so the CSVs can be compared afterwards:
+Availability must be **continuously** recorded across the deployment, not
+sampled either side of it. Start one run before the approval and leave it running
+through the build, the traffic switch and the stabilisation period afterwards.
 
 | Phase | Label | When | Expected |
 | --- | --- | --- | --- |
-| Before | `v2-before` | ≥ 5 minutes before the approval is granted | `1.0.0` in every row, health ~100 % |
-| During | `v2-during` | Started just before approving, run through the whole deployment | A version transition `1.0.0` → `2.0.0`; **zero** failed health probes is the goal, and any failure is real evidence of downtime |
-| After | `v2-after` | ≥ 5 minutes after the deployment succeeds | `2.0.0` in every row, health ~100 % |
+| Continuous (authoritative) | `v2-deploy` | **Before** the approval is granted, until the service has been stable for several minutes after the switch | A version transition `1.0.0` → `2.0.0`, with the health column showing what actually happened during the switch |
+| Before (supplemental) | `v2-before` | A separate ≥ 5 min run earlier | `1.0.0` in every row |
+| After (supplemental) | `v2-after` | A separate ≥ 5 min run afterwards | `2.0.0` in every row |
 
 ```bash
+# Authoritative: start this BEFORE approving, stop it only after stabilisation.
+python scripts/measure_availability.py --label v2-deploy
+
+# Supplemental context only - never a substitute for the continuous run.
 python scripts/measure_availability.py --duration 600 --label v2-before
-python scripts/measure_availability.py --duration 900 --label v2-during   # start before approving
 python scripts/measure_availability.py --duration 600 --label v2-after
 ```
 
+The `v2-before` and `v2-after` runs are useful for comparing steady states. They
+**must not replace** the continuous deployment-window recording: a gap across the
+switch is exactly where an outage would hide, and two clean runs either side of a
+hole prove nothing about the hole.
+
 The version column is the evidence that blue-green actually switched revisions;
-the health column is the evidence that it did so without an outage. Report both,
-and state plainly that a 1-second sampling interval cannot prove continuity
-between samples.
+the health column is the evidence about what clients observed while it did.
+
+**Reading failures correctly.** A failed client probe is a failed *probe*, not
+automatically confirmed production downtime. Before any failure is described as an
+outage it must be correlated with AWS evidence: ALB `TargetResponseTime` and
+`UnHealthyHostCount`, target-group health history, and the CodeDeploy deployment
+event timeline. The V1 baseline (§1.1 of `docs/integration-checklist.md`) is the
+precedent: 7 of 203 health probes timed out with no 5xx responses, and the cause
+is still unconfirmed.
+
+Conversely, zero failed probes does **not** prove zero downtime. At a 1-second
+cadence an outage shorter than a second can fall entirely between samples. Report
+what was sampled and what was not; do not extrapolate from an absence of failures
+to a guarantee of continuous availability.
 
 ---
 
@@ -207,19 +236,37 @@ and produces no rollback evidence.
 
 ### 3.5 Demonstration sequence
 
-1. Start `measure_availability.py --label v3-during` against the ALB.
-2. Approve the V3 deployment in the `ProductionApproval` stage.
-3. Observe the Build stage succeed (green) — this is what separates V3 from a
-   build failure.
-4. Observe `ValidateService` fail on the replacement instances.
-5. Record from the CodeDeploy console / API:
+The order is deliberate. Both earlier stages must be **green** before anything is
+approved — that is what makes this a deployment-stage failure — and the
+measurement must already be recording before the approval is granted, so the
+switch itself is covered rather than only its aftermath.
+
+1. **Source stage succeeds** — the branch is fetched through CodeConnections.
+2. **Build stage succeeds** — `npm test`, `npm audit`, both Trivy scans and the
+   AppSpec regression harness pass, and `BuildArtifact` is produced. If the build
+   is not green, stop: a failed build proves nothing about automatic rollback.
+3. **Start the continuous measurement** — `measure_availability.py --label
+   v3-during` against the ALB — *before* any approval, and leave it running
+   through the failure, the rollback and the stabilisation period afterwards. One
+   continuous run; do not stop it at the failure and restart it later.
+4. **Grant the production approval** in the `ProductionApproval` stage, only once
+   the demonstration is authorised and step 3 is confirmed recording.
+5. **Observe the controlled deployment failure** — `ValidateService` fails on the
+   replacement instances, before production traffic is shifted to them.
+6. **Observe the automatic rollback and its stabilisation** — record from the
+   CodeDeploy console / API:
    - the failed deployment ID,
    - its status (`Failed`),
    - the automatic rollback deployment ID and its status (`Succeeded`),
    - the event timeline, including that traffic shift to V3 never completed.
-6. Confirm the ALB still serves the application and `/version` still reports
-   `2.0.0`.
-7. Stop the measurement and save the CSV.
+7. Confirm the ALB still serves the application, `/version` still reports
+   `2.0.0`, and let the run continue until the service is stable again.
+8. Stop the measurement and save the CSV.
+
+The V3 recording must cover three things in one file: the failed deployment, the
+rollback, and the period after rollback settled. Stopping at the failure would
+leave the recovery unmeasured, which is the half of the demonstration that
+matters most.
 
 Useful captures (operator run, requires AWS credentials — not run by the agent):
 
@@ -271,9 +318,15 @@ Do not state that rollback "works" until the rollback deployment ID and its
 | 3 | V2 approved at the manual gate and deployed | `v2-during` CSV showing 1.0.0 → 2.0.0 with no failed health probes |
 | 4 | V2 confirmed healthy | `v2-after` CSV, `/version` = 2.0.0 |
 | 5 | V3 PR reviewed and merged | PR showing tests still green |
-| 6 | V3 approved; ValidateService fails; rollback runs | failed + rollback deployment IDs, `v3-during` CSV showing only 2.0.0 |
+| 6 | V3 source and build succeed; approved; ValidateService fails; rollback runs | failed + rollback deployment IDs, `v3-during` CSV showing only 2.0.0 |
 | 7 | V3 fault reverted and reviewed | revert PR, clean `git diff` |
 | 8 | Final state | `/version` = 2.0.0, availability CSV, CloudWatch logs |
+
+Steps 3, 4 and 6 each need a **continuous** measurement spanning the event, not
+two runs either side of it. Failures seen in those runs are correlated with AWS
+metrics and the deployment timeline before they are described as downtime, and an
+absence of failures is reported as "no sample failed", never as proof of
+uninterrupted availability.
 
 ---
 
