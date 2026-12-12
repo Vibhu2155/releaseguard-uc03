@@ -1,32 +1,30 @@
 # ReleaseGuard — IAM and Artifact Encryption Prerequisites
 
-This document records the externally managed IAM policies, administrator-applied corrections, KMS/S3 encryption context, and verification status required for the production CI/CD pipeline (`terraform/environments/prod` integrating `terraform/modules/pipeline`).
+This document records the externally managed IAM policies, administrator-applied corrections, administrator inspection findings, AWS-managed KMS (`aws/s3`) configuration, and verification boundaries for the production CI/CD pipeline (`terraform/environments/prod` integrating `terraform/modules/pipeline`).
 
 All policies listed here are owned and managed externally by the AWS account administrator (account `398915901504`, region `ap-south-1`). Terraform (`terraform/modules/iam`) creates the IAM service roles and attaches the service policies by ARN; it does **not** declare or modify these managed policy documents.
 
 ---
 
-## 1. Externally Managed Pipeline IAM Policies (Ownership & Attachment Targets)
+## 1. Externally Managed Pipeline IAM Policies (Ownership, Attachments & Status)
 
-| # | Policy Name & ARN | Owner | Target / Attachment | Role Trust Relationship | Policy JSON Availability |
-| --- | --- | --- | --- | --- | --- |
-| 1 | `ReleaseGuard-CodeBuild-Service`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-CodeBuild-Service` | Account Admin | Attached to role `releaseguard-codebuild-role` (`AROAVZYJ5TBAA2HNTVPZA`) — verified via `iam:ListAttachedRolePolicies` | `codebuild.amazonaws.com` (`sts:AssumeRole`), conditioned on `aws:SourceAccount = 398915901504` and `aws:SourceArn = arn:aws:codebuild:ap-south-1:398915901504:project/releaseguard-build` | **Available** (corrected document in §2.1) |
-| 2 | `ReleaseGuard-CodePipeline-Service`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-CodePipeline-Service` | Account Admin | Attached to role `releaseguard-codepipeline-role` (`AROAVZYJ5TBAC7FNCXOI4`) — verified via `iam:ListAttachedRolePolicies` | `codepipeline.amazonaws.com` (`sts:AssumeRole`) | **Unavailable** (`iam:GetPolicy` / `iam:GetPolicyVersion` returned `AccessDenied` for `releaseguard-member1`; not invented here) |
-| 3 | `ReleaseGuard-EC2-ArtifactRead`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-EC2-ArtifactRead` | Account Admin | Attached to role `releaseguard-ec2-role` (`AROAVZYJ5TBADRK33FF7M`, instance profile `releaseguard-ec2-profile`) — verified via `iam:ListAttachedRolePolicies` and `iam:GetInstanceProfile` | `ec2.amazonaws.com` (`sts:AssumeRole`) | **Unavailable** (`iam:GetPolicy` / `iam:GetPolicyVersion` returned `AccessDenied` for `releaseguard-member1`; not invented here) |
-| 4 | `ReleaseGuard-Member1-CodeBuildProvisioning`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-Member1-CodeBuildProvisioning` | Account Admin | Member 1 identity (`arn:aws:iam::398915901504:user/releaseguard-member1`). Direct IAM attachment listing (`iam:ListAttachedUserPolicies`, `iam:ListGroupsForUser`, `iam:ListEntitiesForPolicy`) was `AccessDenied`; effective read access (`codebuild:BatchGetProjects`) was verified after admin application | N/A (IAM user/group provisioning policy) | **Available** (corrected document in §2.2) |
-| 5 | `ReleaseGuard-Member1-CodePipelineProvisioning`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-Member1-CodePipelineProvisioning` | Account Admin | Member 1 identity (`arn:aws:iam::398915901504:user/releaseguard-member1`). Direct IAM attachment listing was `AccessDenied`; effective read access (`codepipeline:GetPipeline`, `codeconnections:GetConnection`) was verified after admin application | N/A (IAM user/group provisioning policy) | **Available** (corrected document in §2.3) |
-
-> **Missing policy disclosure:** The JSON documents and default version IDs for `ReleaseGuard-CodePipeline-Service` and `ReleaseGuard-EC2-ArtifactRead` could not be retrieved by `releaseguard-member1` (`iam:GetPolicy`, `iam:GetPolicyVersion`, `iam:ListPolicyVersions`, and `iam:ListEntitiesForPolicy` returned `AccessDenied`). Those two policies must be inspected directly by an AWS administrator before first pipeline execution.
+| # | Policy Name & ARN | Owner | Attachment Target & Role Trust | Inspection & JSON Status |
+| --- | --- | --- | --- | --- |
+| 1 | `ReleaseGuard-CodeBuild-Service`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-CodeBuild-Service` | Account Admin | Attached to `releaseguard-codebuild-role` (`AROAVZYJ5TBAA2HNTVPZA`). Trust: `codebuild.amazonaws.com` (`sts:AssumeRole`) with `aws:SourceAccount = 398915901504` and `aws:SourceArn = arn:aws:codebuild:ap-south-1:398915901504:project/releaseguard-build`. | Corrected & administrator-applied; complete JSON in §2.1. Runtime execution untested. |
+| 2 | `ReleaseGuard-CodePipeline-Service`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-CodePipeline-Service` | Account Admin | Attached to `releaseguard-codepipeline-role` (`AROAVZYJ5TBAC7FNCXOI4`). Trust: `codepipeline.amazonaws.com` (`sts:AssumeRole`). | **Administrator inspection complete** (§3.1); full JSON not stored locally (`iam:GetPolicy*` denied to `releaseguard-member1`). Runtime execution untested. |
+| 3 | `ReleaseGuard-EC2-ArtifactRead`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-EC2-ArtifactRead` | Account Admin | Attached to `releaseguard-ec2-role` (`AROAVZYJ5TBADRK33FF7M`, instance profile `releaseguard-ec2-profile`). Trust: `ec2.amazonaws.com` (`sts:AssumeRole`). | **Administrator inspection complete** (§3.2); full JSON not stored locally (`iam:GetPolicy*` denied to `releaseguard-member1`). Pipeline `BuildArtifact` download untested. |
+| 4 | `ReleaseGuard-Member1-CodeBuildProvisioning`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-Member1-CodeBuildProvisioning` | Account Admin | Member 1 (`arn:aws:iam::398915901504:user/releaseguard-member1`). Direct IAM user/group attachment listing is `AccessDenied` to Member 1; effective `codebuild:BatchGetProjects` read access verified. | Corrected & administrator-applied; complete JSON in §2.2. Provisioning mutations untested. |
+| 5 | `ReleaseGuard-Member1-CodePipelineProvisioning`<br>`arn:aws:iam::398915901504:policy/ReleaseGuard-Member1-CodePipelineProvisioning` | Account Admin | Member 1 (`arn:aws:iam::398915901504:user/releaseguard-member1`). Direct IAM user/group attachment listing is `AccessDenied` to Member 1; effective `codepipeline:GetPipeline` and `codeconnections:GetConnection` read access verified. | Corrected & administrator-applied; complete JSON in §2.3. Provisioning mutations untested. |
 
 ---
 
-## 2. Administrator-Applied Pipeline IAM Policy Corrections
+## 2. Administrator-Applied Pipeline IAM Policy Corrections (Complete JSONs)
 
 The following three corrected policy documents were prepared locally, validated for JSON syntax and AWS IAM managed-policy size limits (`<= 6,144` characters excluding whitespace), reviewed by the coordinator, and manually applied by the AWS administrator.
 
 ### 2.1 `ReleaseGuard-CodeBuild-Service`
 
-- **Change applied:** Preserved `ArtifactBucketAccess`, `ArtifactRead`, and `BuildLogDelivery`; updated `PipelineArtifactWrite` (`s3:PutObject`) to allow both `arn:aws:s3:::releaseguard-artifacts-398915901504/releaseguard-pipeline/*` and the 20-character truncated prefix `arn:aws:s3:::releaseguard-artifacts-398915901504/releaseguard-pipelin/*` while keeping `releases/*` protected from writes.
+- **Change applied:** Preserved `ArtifactBucketAccess`, `ArtifactRead`, and `BuildLogDelivery`; updated `PipelineArtifactWrite` (`s3:PutObject`) to allow both `arn:aws:s3:::releaseguard-artifacts-398915901504/releaseguard-pipeline/*` and `arn:aws:s3:::releaseguard-artifacts-398915901504/releaseguard-pipelin/*` while keeping `releases/*` protected from writes.
 - **Size check:** `828` characters excluding whitespace (`PASS`, limit `6,144`).
 
 ```json
@@ -262,84 +260,116 @@ The following three corrected policy documents were prepared locally, validated 
 
 ---
 
-## 3. CloudWatch Monitoring Read-Permission Corrections
+## 3. Administrator-Inspected Service Policies
 
-- **Initial blocker:** `cloudwatch:ListMetrics`, `cloudwatch:GetMetricStatistics`, `cloudwatch:GetMetricData`, and `cloudwatch:DescribeAlarmHistory` all returned `AccessDenied` for `arn:aws:iam::398915901504:user/releaseguard-member1`.
-- **Administrator correction:** Read-only CloudWatch metric and ReleaseGuard alarm history permissions were added to Member 1's existing monitoring policy.
-- **Verified post-correction read operations:**
-  - `cloudwatch:ListMetrics` (`AWS/ApplicationELB`) — **Succeeded**
-  - `cloudwatch:GetMetricData` (`AWS/ApplicationELB` 60s metrics) — **Succeeded**
-  - `cloudwatch:GetMetricStatistics` (`AWS/EC2` `StatusCheckFailed*` at 300s native resolution) — **Succeeded**
-  - `cloudwatch:DescribeAlarmHistory` (`releaseguard-no-healthy-targets`, `releaseguard-target-5xx`) — **Succeeded**
-- **Missing information disclosure:** The exact JSON policy document and policy ARN of Member 1's monitoring policy were not retrieved (`iam:GetPolicy` / `iam:GetPolicyVersion` are not granted to `releaseguard-member1`) and are therefore not reproduced here.
+The AWS administrator directly inspected the following two service policies and supplied their policy JSONs to the coordinator. Full JSON documents are not stored locally in this repository and are not reproduced or invented here.
+
+### 3.1 `ReleaseGuard-CodePipeline-Service` (Administrator Inspection Complete)
+Verified policy capabilities:
+- S3 bucket location, versioning, ACL, and listing access on `releaseguard-artifacts-398915901504`.
+- S3 object access across the artifact bucket (`releaseguard-artifacts-398915901504/*`).
+- Explicit deny of `s3:PutObject`, `s3:PutObjectAcl`, and `s3:PutObjectTagging` under `releases/*`.
+- `UseConnection` for both `codeconnections` and legacy `codestar-connections` action prefixes, scoped to `arn:aws:codeconnections:ap-south-1:398915901504:connection/201e41ed-e672-470c-9f81-70cd5a036410`.
+- CodeBuild `StartBuild` and `BatchGetBuilds` scoped to `releaseguard-build`.
+- CodeDeploy application, revision, deployment group, and deployment-related permissions.
+- **Status:** Administrator inspection complete; actual runtime authorization remains untested until first pipeline execution.
+
+### 3.2 `ReleaseGuard-EC2-ArtifactRead` (Administrator Inspection Complete)
+Verified policy capabilities:
+- `s3:GetObject` and `s3:GetObjectVersion` on artifact bucket objects using `bucket/*` (not restricted to `releases/*`).
+- Access to the regional CodeDeploy installer bucket.
+- `s3:ListBucket` and `s3:GetBucketLocation` on the required buckets.
+- **Status:** Administrator inspection complete; actual pipeline-generated `BuildArtifact` download on EC2 remains untested until first pipeline deployment.
 
 ---
 
-## 4. Existing AWS-Managed KMS Key (`aws/s3`) and Artifact Bucket Encryption
+## 4. `ReleaseGuard-Member1-Monitoring` Read-Permission Corrections
 
-### Observed S3 Bucket Configuration (`releaseguard-artifacts-398915901504`)
-Verified via `aws s3api` read-only calls:
+The administrator updated `ReleaseGuard-Member1-Monitoring` with read-only CloudWatch metric and ReleaseGuard alarm history permissions by adding the two statements below (the remaining statements of the full monitoring policy JSON are not stored locally and are not invented here):
+
+```json
+{
+    "Sid": "ReadCloudWatchMetricsMumbai",
+    "Effect": "Allow",
+    "Action": [
+        "cloudwatch:GetMetricStatistics",
+        "cloudwatch:GetMetricData",
+        "cloudwatch:ListMetrics"
+    ],
+    "Resource": "*",
+    "Condition": {
+        "StringEquals": {
+            "aws:RequestedRegion": "ap-south-1"
+        }
+    }
+}
+```
+
+```json
+{
+    "Sid": "ReadReleaseGuardAlarmHistory",
+    "Effect": "Allow",
+    "Action": "cloudwatch:DescribeAlarmHistory",
+    "Resource": "arn:aws:cloudwatch:ap-south-1:398915901504:alarm:releaseguard-*"
+}
+```
+
+All four CloudWatch read operations (`cloudwatch:ListMetrics`, `cloudwatch:GetMetricData`, `cloudwatch:GetMetricStatistics`, and `cloudwatch:DescribeAlarmHistory` on `releaseguard-no-healthy-targets` and `releaseguard-target-5xx`) were subsequently verified successfully via AWS CLI.
+
+---
+
+## 5. Existing AWS-Managed KMS Key (`aws/s3`) & Artifact Bucket Configuration
+
+### Artifact Bucket (`releaseguard-artifacts-398915901504`)
+Verified via `aws s3api`:
 - **Default encryption:** `SSEAlgorithm = "AES256"` (SSE-S3), `BucketKeyEnabled = false`, `BlockedEncryptionTypes = ["SSE-C"]`
 - **Bucket policy (`DenyInsecureTransport`):** Denies `s3:*` on bucket and `/*` when `aws:SecureTransport == "false"`
 - **Ownership controls:** `ObjectOwnership = "BucketOwnerEnforced"`
 - **Versioning:** `Status = "Enabled"`
 - **Public access block:** All four public-access flags `true`
 
-### AWS-Managed KMS Key (`alias/aws/s3`)
-- In `terraform/environments/prod/main.tf`, `module "pipeline"` passes `artifact_kms_key_arn = null`. When no customer-managed KMS key is supplied, CodePipeline and CodeBuild use AWS-managed default encryption (`alias/aws/s3`) for pipeline-generated artifacts, which is distinct from the bucket's SSE-S3 default.
-- Calling `aws kms describe-key --key-id alias/aws/s3 --region ap-south-1` revealed the underlying key ARN inside the error response:
-  `arn:aws:kms:ap-south-1:398915901504:key/dbdfb5e8-ff3f-42c9-b332-191f96fe2f22`
-- **Permission blocker / missing metadata:** `kms:DescribeKey`, `kms:ListAliases`, and `kms:GetKeyPolicy` all returned `AccessDeniedException` for `releaseguard-member1` (and `alias/aws/s3` passed directly to `get-key-policy` returns `InvalidArnException: Key Aliases are not supported for this operation`). Per AWS KMS documentation, `alias/aws/s3` is an AWS-managed key whose key policy is controlled by AWS (not customer-editable) and grants usage via `kms:ViaService = s3.ap-south-1.amazonaws.com` to authorized principals in account `398915901504`.
-- **Pending check:** Whether `ReleaseGuard-CodeBuild-Service`, `ReleaseGuard-CodePipeline-Service`, and `ReleaseGuard-EC2-ArtifactRead` operate cleanly with the `aws/s3` path (without additional KMS identity permissions) remains to be verified by an administrator inspection and/or during the first live pipeline execution.
+### AWS-Managed KMS Key (`alias/aws/s3`) — Administrator Inspection Complete
+In `terraform/environments/prod/main.tf`, `module "pipeline"` retains `artifact_kms_key_arn = null`, so CodePipeline and CodeBuild use AWS-managed default encryption (`alias/aws/s3`). Administrator direct inspection of the key metadata and key policy confirmed:
+- **Alias:** `aws/s3` (`alias/aws/s3`)
+- **Key ID / ARN:** `dbdfb5e8-ff3f-42c9-b332-191f96fe2f22` (`arn:aws:kms:ap-south-1:398915901504:key/dbdfb5e8-ff3f-42c9-b332-191f96fe2f22`)
+- **Status:** `Enabled`
+- **Key manager:** `AWS`
+- **Verified cryptographic actions:** `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey`
+- **Verified key policy conditions:** `kms:ViaService = s3.ap-south-1.amazonaws.com` and `kms:CallerAccount = 398915901504`
+- **Runtime note:** Administrator inspection is complete. No additional KMS permissions are recommended unless justified by actual runtime evidence during first pipeline execution.
 
 ---
 
-## 5. Administrator Setup and Verification Procedures
+## 6. Verification Procedures & Permission Boundaries
 
-### 5.1 Pre-Integration Read-Only Verification (Member 1)
-Run with `--profile releaseguard-tf --region ap-south-1`:
+### 6.1 Member 1 Read-Only Verification Commands (All Verified Passing)
+Executed with `--profile releaseguard-tf --region ap-south-1`:
 
 ```powershell
-# 1. Verify caller identity
 aws sts get-caller-identity --profile releaseguard-tf
-
-# 2. Verify CodeBuild read permission (expects empty projects + projectsNotFound prior to apply)
 aws codebuild batch-get-projects --names releaseguard-build --profile releaseguard-tf --region ap-south-1
-
-# 3. Verify CodePipeline read permission (expects PipelineNotFoundException rather than AccessDenied prior to apply)
 aws codepipeline get-pipeline --name releaseguard-pipeline --profile releaseguard-tf --region ap-south-1
-
-# 4. Verify GitHub CodeConnections status (expects ConnectionStatus: AVAILABLE)
 aws codeconnections get-connection `
   --connection-arn arn:aws:codeconnections:ap-south-1:398915901504:connection/201e41ed-e672-470c-9f81-70cd5a036410 `
   --profile releaseguard-tf --region ap-south-1
 ```
 
-### 5.2 Pending Administrator-Only Verification (Required Before First Pipeline Execution)
-An AWS administrator with `iam:GetPolicy`, `iam:GetPolicyVersion`, `iam:ListEntitiesForPolicy`, and `kms:DescribeKey` permissions should confirm:
-1. `ReleaseGuard-CodePipeline-Service` includes:
-   - `codeconnections:UseConnection` (and `codestar-connections:UseConnection`) scoped to `arn:aws:codeconnections:ap-south-1:398915901504:connection/201e41ed-e672-470c-9f81-70cd5a036410`.
-   - S3 read/write/versioning permissions on `releaseguard-artifacts-398915901504` and pipeline artifact prefixes (including truncated prefixes).
-   - `codebuild:StartBuild`, `codebuild:BatchGetBuilds` on `arn:aws:codebuild:ap-south-1:398915901504:project/releaseguard-build`.
-   - CodeDeploy deployment/application/revision permissions for `releaseguard-app` and `releaseguard-prod`.
-2. `ReleaseGuard-EC2-ArtifactRead` allows `s3:GetObject` and `s3:GetObjectVersion` on CodePipeline-generated `BuildArtifact` objects (not only `releases/*`), so CodeDeploy `DownloadBundle` succeeds on EC2 instances.
-3. `alias/aws/s3` (`arn:aws:kms:ap-south-1:398915901504:key/dbdfb5e8-ff3f-42c9-b332-191f96fe2f22`) is `Enabled` and compatible with `ReleaseGuard-CodeBuild-Service`, `ReleaseGuard-CodePipeline-Service`, and `ReleaseGuard-EC2-ArtifactRead`.
-4. `ReleaseGuard-Member1-CodeBuildProvisioning` and `ReleaseGuard-Member1-CodePipelineProvisioning` are attached to `releaseguard-member1` (or its IAM group).
+### 6.2 Boundary Summary
 
----
-
-## 6. Verified Read Permissions vs. Untested Provisioning / Runtime Permissions
-
-| Category | Verified by Live AWS CLI Execution | Untested (Pending Checkpoint 3+ / First Execution) |
+| Category | Status | Scope / Details |
 | --- | --- | --- |
-| **Member 1 Read Access** | `sts:GetCallerIdentity`, `codebuild:BatchGetProjects` (`releaseguard-build`), `codepipeline:GetPipeline` (`releaseguard-pipeline`), `codeconnections:GetConnection` (`AVAILABLE`), `cloudwatch:ListMetrics`, `cloudwatch:GetMetricData`, `cloudwatch:GetMetricStatistics`, `cloudwatch:DescribeAlarmHistory`, `cloudwatch:DescribeAlarms`, `iam:GetRole` / `ListAttachedRolePolicies` / `GetInstanceProfile`, `s3api` bucket inspection, `deploy` read operations | `iam:GetPolicy*`, `iam:ListEntitiesForPolicy`, `iam:GetUser`/`ListAttachedUserPolicies`/`ListGroupsForUser`, `kms:DescribeKey`/`GetKeyPolicy`, `ssm:DescribeInstanceInformation`/`DescribeSessions` (all `AccessDenied` for `releaseguard-member1`) |
-| **Member 1 Provisioning** | `BatchGetProjects` & `GetPipeline` read calls | `codebuild:CreateProject`, `UpdateProject`, `DeleteProject`; `codepipeline:CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `TagResource`, `UntagResource`, `ListTagsForResource`; `iam:PassRole`; `codeconnections:PassConnection` / `codestar-connections:PassConnection` |
-| **Pipeline & Service Runtime** | Role trust policies & policy attachment names on `releaseguard-codebuild-role`, `releaseguard-codepipeline-role`, `releaseguard-ec2-role`, `releaseguard-codedeploy-role` | Source stage GitHub fetch via `UseConnection`, CodeBuild `s3:GetObject`/`PutObject` & CloudWatch `/releaseguard/prod/codebuild` delivery, `aws/s3` KMS artifact encryption/decryption, CodeDeploy `DownloadBundle` via `ReleaseGuard-EC2-ArtifactRead`, manual approval (`StartPipelineExecution` / `PutApprovalResult` intentionally omitted from Member 1 policies at this checkpoint) |
+| **Administrator-confirmed inspections** | **Complete** | `ReleaseGuard-CodeBuild-Service`, `ReleaseGuard-CodePipeline-Service`, `ReleaseGuard-EC2-ArtifactRead`, `ReleaseGuard-Member1-CodeBuildProvisioning`, `ReleaseGuard-Member1-CodePipelineProvisioning`, `ReleaseGuard-Member1-Monitoring`, and KMS key `alias/aws/s3` (`dbdfb5e8-ff3f-42c9-b332-191f96fe2f22`). |
+| **Member 1 CLI access restrictions** | **Restricted (expected least privilege)** | `iam:GetPolicy`, `iam:GetPolicyVersion`, `iam:ListPolicyVersions`, `iam:ListEntitiesForPolicy`, `iam:GetUser`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:ListGroupsForUser`, `kms:DescribeKey`, `kms:ListAliases`, `kms:GetKeyPolicy`, and `ssm:Describe*` return `AccessDenied` for `releaseguard-member1`. |
+| **Unverified direct user/group attachment listing** | **Unverified via IAM API** | Member 1 cannot list its own attached user or group policies via IAM CLI; effective attachment of the updated provisioning and monitoring policies was confirmed empirically by executing the allowed read APIs. |
+| **Verified effective read permissions** | **Verified** | `sts:GetCallerIdentity`, `codebuild:BatchGetProjects` (`releaseguard-build`), `codepipeline:GetPipeline` (`releaseguard-pipeline`), `codeconnections:GetConnection` (`AVAILABLE`), `cloudwatch:ListMetrics`, `GetMetricData`, `GetMetricStatistics`, `DescribeAlarmHistory`, `DescribeAlarms`, `iam:GetRole`/`ListAttachedRolePolicies`/`GetInstanceProfile`, `s3api` bucket inspection, and `deploy` read APIs. |
+| **Untested provisioning permissions** | **Untested** | `codebuild:CreateProject`/`UpdateProject`/`DeleteProject`, `codepipeline:CreatePipeline`/`UpdatePipeline`/`DeletePipeline`/`TagResource`/`UntagResource`, `iam:PassRole`, and `codeconnections:PassConnection`/`codestar-connections:PassConnection` (exercised during Checkpoint 3 `terraform plan`/`apply`). |
+| **Untested runtime permissions** | **Untested** | Source GitHub fetch via `UseConnection`, CodeBuild S3 artifact read/write & CloudWatch `/releaseguard/prod/codebuild` delivery, `aws/s3` runtime artifact encryption/decryption, CodeDeploy `DownloadBundle` via `ReleaseGuard-EC2-ArtifactRead`, and manual approval (`StartPipelineExecution`/`PutApprovalResult` intentionally omitted from Member 1 policies at this checkpoint). |
 
 ---
 
 ## 7. Remaining S3 Artifact Prefix Uncertainty
 
-- AWS documents that CodePipeline shortens S3 artifact folder names to keep temporary job-worker credential policies within IAM size limits, and AWS examples commonly show truncation at 20 characters (`releaseguard-pipelin` for the 21-character pipeline name `releaseguard-pipeline`).
-- **Remaining uncertainty:** AWS documentation does **not** establish a formal API contract guaranteeing an exact 20-character truncation length. `ReleaseGuard-CodeBuild-Service` allows `s3:PutObject` on both `releaseguard-pipeline/*` and `releaseguard-pipelin/*` while keeping `releases/*` write-protected.
-- **Required runtime verification:** Inspect the actual S3 key prefix written during the first CodePipeline execution, and confirm that `ReleaseGuard-CodePipeline-Service` and `ReleaseGuard-EC2-ArtifactRead` also cover that exact prefix (including `releaseguard-pipelin/*` if prefix-restricted).
+- AWS documents that CodePipeline truncates S3 artifact folder names to keep generated job-worker temporary credential policies within IAM size limits, and AWS examples commonly show 20-character truncation (`releaseguard-pipelin` for the 21-character pipeline name `releaseguard-pipeline`).
+- **Remaining uncertainty:** AWS documentation does **not** establish an exact 20-character truncation length as a guaranteed API contract. `ReleaseGuard-CodeBuild-Service` restricts `s3:PutObject` to `releaseguard-pipeline/*` and `releaseguard-pipelin/*` while keeping `releases/*` protected.
+- **Note on service/EC2 read policies:** Administrator inspection confirmed `ReleaseGuard-CodePipeline-Service` and `ReleaseGuard-EC2-ArtifactRead` grant object access via `bucket/*` (with explicit write deny on `releases/*` in CodePipeline), so prefix truncation does not restrict those two policies.
+- **Runtime observation required:** Confirm the exact S3 object prefix written by CodePipeline and CodeBuild during the first live pipeline execution.
