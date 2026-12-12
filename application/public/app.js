@@ -35,6 +35,7 @@
     releaseBadge: document.getElementById('release-badge'),
     releaseBadgeText: document.getElementById('release-badge-text'),
     heroRelease: document.getElementById('hero-release'),
+    heroAnnounceRelease: document.getElementById('hero-announce-release'),
     footerRelease: document.getElementById('footer-release'),
     dialogRelease: document.getElementById('dialog-release'),
     statEvents: document.getElementById('stat-events'),
@@ -410,6 +411,7 @@
 
       dom.releaseBadgeText.textContent = label;
       dom.heroRelease.textContent = label;
+      dom.heroAnnounceRelease.textContent = label;
       dom.footerRelease.textContent = label;
       dom.dialogRelease.textContent = label;
 
