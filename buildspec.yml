@@ -21,11 +21,17 @@
 # vulnerability database from ghcr.io/aquasecurity/trivy-db on first use (the
 # pinned binary itself comes from GitHub releases). All three are public
 # internet hosts. AWS VPC endpoints only expose AWS services, so they do NOT
-# provide access to registry.npmjs.org, github.com or ghcr.io: a CodeBuild
-# project in a private subnet needs real internet egress via a NAT gateway (or
-# an HTTP proxy). A project in a public subnet with an internet gateway already
-# has it. Without egress the build fails at the npm or Trivy step - it is never
-# skipped.
+# provide access to registry.npmjs.org, github.com or ghcr.io.
+#
+# The approved CodeBuild project (terraform/modules/pipeline) has NO vpc_config,
+# so the build runs on CodeBuild's AWS-managed networking, which already has
+# public internet egress: no NAT gateway, subnet or VPC endpoint is involved. If
+# a VPC is ever attached instead, real egress must be provided explicitly (NAT
+# gateway or HTTP proxy). Attaching the project to a "public" subnet is NOT
+# sufficient: CodeBuild does not assign a public IP address to its VPC ENIs, so
+# a route to an internet gateway alone still gives no access to
+# registry.npmjs.org. Without egress the build fails at the npm or Trivy step -
+# it is never skipped.
 #
 # YAML parsing: the structural checks in deployment/scripts/verify_artifact.sh
 # use only bash, awk and grep, so no additional YAML library is installed here.

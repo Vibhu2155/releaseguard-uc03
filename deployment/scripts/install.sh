@@ -12,9 +12,10 @@
 #
 # NETWORK REQUIREMENT: 'npm ci --omit=dev' resolves packages from the public
 # npm registry, so the instance needs outbound HTTPS to registry.npmjs.org
-# (through a NAT gateway or an interface endpoint in a private subnet). An
-# offline strategy (vendored tarballs, npm cache snapshot, or shipping
-# node_modules in the artifact) is deliberately NOT implemented in V1.
+# (NAT gateway or HTTP proxy; an AWS interface endpoint only exposes AWS
+# services and cannot serve the public npm registry). An offline strategy
+# (vendored tarballs, npm cache snapshot, or shipping node_modules in the
+# artifact) is deliberately NOT implemented in V1.
 
 set -Eeuo pipefail
 

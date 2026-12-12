@@ -129,11 +129,18 @@ Trivy binary is downloaded from GitHub releases by `deployment/ci/install_trivy.
 (checksum-verified), and Trivy fetches its vulnerability database from
 `ghcr.io/aquasecurity/trivy-db` on first run. All three are public internet hosts:
 AWS VPC endpoints only expose AWS services, so they cannot reach
-`registry.npmjs.org`, `github.com` or `ghcr.io`. A CodeBuild project in a private
-subnet therefore needs real internet egress (NAT gateway or HTTP proxy); a project
-in a public subnet with an internet gateway already has it. The database is cached
-in `/tmp/trivy-cache` for the build only. With no egress the build fails at the npm
-or Trivy step rather than skipping the scan.
+`registry.npmjs.org`, `github.com` or `ghcr.io`.
+
+The approved CodeBuild project (`terraform/modules/pipeline`) has **no
+`vpc_config`**, so the build runs on CodeBuild's AWS-managed networking, which
+already has public internet egress — no NAT gateway, subnet or VPC endpoint is
+involved. If a VPC is ever attached instead, real egress must be provided
+explicitly (NAT gateway or HTTP proxy). Attaching the project to a "public"
+subnet is **not** sufficient on its own: CodeBuild does not assign a public IP
+address to its VPC ENIs, so a route to an internet gateway still gives no access
+to `registry.npmjs.org`. The database is cached in `/tmp/trivy-cache` for the
+build only. With no egress the build fails at the npm or Trivy step rather than
+skipping the scan.
 
 **Required CodeBuild image (for the future pipeline module):**
 `aws/codebuild/standard:7.0` (x86_64, Linux, **Ubuntu-based** — this is the build
@@ -202,7 +209,8 @@ zips it once, so there is no nested zip.
 5. CodeDeploy agent running and able to reach the CodeDeploy endpoint.
 6. Instance profile allowing CodeDeploy/S3 artifact access and CloudWatch Logs.
 7. **Outbound HTTPS to `registry.npmjs.org`** for `npm ci --omit=dev`
-   (NAT gateway, or an interface endpoint for a fully private subnet).
+   (NAT gateway or HTTP proxy — an AWS interface endpoint only exposes AWS
+   services and cannot serve the public npm registry).
 8. Security group: inbound `8080` from the ALB security group only.
 9. ALB target group health check: `GET /health`, matcher `200`, and
    `deregistration_delay` short enough for a fast blue/green cutover.
