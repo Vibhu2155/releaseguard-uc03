@@ -151,6 +151,16 @@ output "application_url" {
 
 module "monitoring" {
   source = "../../modules/monitoring"
+
+  alb_arn_suffix = trimprefix(
+    split(":", module.loadbalancer.alb_arn)[5],
+    "loadbalancer/"
+  )
+
+  target_group_arn_suffix = split(
+    ":",
+    module.loadbalancer.target_group_arn
+  )[5]
 }
 
 output "application_log_group_name" {
@@ -177,37 +187,19 @@ output "artifact_bucket_arn" {
 }
 
 
-module "autoscaling" {
-  source = "../../modules/autoscaling"
+# The initial ASG was provisioned by Terraform.
+# CodeDeploy owns the replaceable fleet after handover.
 
-  project_name = "releaseguard"
+removed {
+  from = module.autoscaling
 
-  public_subnet_ids = module.networking.public_subnet_ids
-
-  launch_template_id      = module.compute.launch_template_id
-  launch_template_version = module.compute.launch_template_version
-
-  target_group_arn = module.loadbalancer.target_group_arn
-
-  min_size         = 2
-  desired_capacity = 2
-  max_size         = 2
-
-  depends_on = [
-    module.iam,
-    module.monitoring,
-    module.storage,
-    module.loadbalancer
-  ]
+  lifecycle {
+    destroy = false
+  }
 }
 
-output "autoscaling_group_name" {
-  value = module.autoscaling.autoscaling_group_name
-}
 
-output "autoscaling_group_arn" {
-  value = module.autoscaling.autoscaling_group_arn
-}
+
 
 
 module "codedeploy" {
@@ -218,14 +210,23 @@ module "codedeploy" {
 
   service_role_arn = module.iam.codedeploy_role_arn
 
-  autoscaling_group_name = module.autoscaling.autoscaling_group_name
+  autoscaling_group_name = "releaseguard-blue-asg"
+
+  target_group_name = module.loadbalancer.target_group_name
+
+  deployment_alarm_names = module.monitoring.deployment_alarm_names
+
+  alerts_topic_arn = module.monitoring.alerts_topic_arn
 
   depends_on = [
     module.iam,
-    module.autoscaling,
-    module.storage
+    module.storage,
+    module.loadbalancer,
+    module.monitoring
   ]
 }
+
+
 
 output "codedeploy_application_name" {
   value = module.codedeploy.application_name
@@ -258,4 +259,12 @@ output "codebuild_log_group_arn" {
 
 output "codepipeline_role_arn" {
   value = module.iam.codepipeline_role_arn
+}
+
+output "alerts_topic_arn" {
+  value = module.monitoring.alerts_topic_arn
+}
+
+output "deployment_alarm_names" {
+  value = module.monitoring.deployment_alarm_names
 }
