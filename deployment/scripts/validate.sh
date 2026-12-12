@@ -108,5 +108,10 @@ home_code="$(curl -sS --max-time 5 -o "$HOME_BODY" -w '%{http_code}' "$HOME_URL"
 grep -q 'CampusEvents' "$HOME_BODY" || fail "GET / did not return the CampusEvents dashboard"
 info "GET / returned the CampusEvents dashboard (HTTP 200)"
 
+# Intentional V3-only failure for the controlled rollback demonstration.
+if [ "$EXPECTED_VERSION" = "3.0.0" ]; then
+  fail "V3 demonstration: deliberate ValidateService failure for revision ${EXPECTED_VERSION}"
+fi
+
 info "validation passed for ${APP_DISPLAY_NAME} ${EXPECTED_VERSION}"
 exit 0
