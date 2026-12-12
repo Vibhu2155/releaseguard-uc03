@@ -268,3 +268,35 @@ output "alerts_topic_arn" {
 output "deployment_alarm_names" {
   value = module.monitoring.deployment_alarm_names
 }
+
+module "pipeline" {
+  source = "../../modules/pipeline"
+
+  codebuild_project_name = "releaseguard-build"
+  pipeline_name          = "releaseguard-pipeline"
+
+  artifact_bucket_name             = module.storage.artifact_bucket_name
+  codebuild_role_arn               = module.iam.codebuild_role_arn
+  codepipeline_role_arn            = module.iam.codepipeline_role_arn
+  connection_arn                   = var.github_connection_arn
+  codedeploy_application_name      = module.codedeploy.application_name
+  codedeploy_deployment_group_name = module.codedeploy.deployment_group_name
+  codebuild_log_group_name         = module.monitoring.codebuild_log_group_name
+
+  github_repository = "Vibhu2155/releaseguard-uc03"
+  github_branch     = "main"
+  detect_changes    = false
+
+  artifact_kms_key_arn   = null
+  approval_sns_topic_arn = null
+
+  # Provider-level default_tags in providers.tf apply the standard ReleaseGuard tags.
+  tags = {}
+
+  depends_on = [
+    module.iam,
+    module.storage,
+    module.monitoring,
+    module.codedeploy
+  ]
+}
