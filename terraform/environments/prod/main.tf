@@ -209,3 +209,53 @@ output "autoscaling_group_arn" {
   value = module.autoscaling.autoscaling_group_arn
 }
 
+
+module "codedeploy" {
+  source = "../../modules/codedeploy"
+
+  application_name      = "releaseguard-app"
+  deployment_group_name = "releaseguard-prod"
+
+  service_role_arn = module.iam.codedeploy_role_arn
+
+  autoscaling_group_name = module.autoscaling.autoscaling_group_name
+
+  depends_on = [
+    module.iam,
+    module.autoscaling,
+    module.storage
+  ]
+}
+
+output "codedeploy_application_name" {
+  value = module.codedeploy.application_name
+}
+
+output "codedeploy_application_arn" {
+  value = module.codedeploy.application_arn
+}
+
+output "codedeploy_deployment_group_name" {
+  value = module.codedeploy.deployment_group_name
+}
+
+output "codedeploy_deployment_group_arn" {
+  value = module.codedeploy.deployment_group_arn
+}
+
+
+output "codebuild_role_arn" {
+  value = module.iam.codebuild_role_arn
+}
+
+output "codebuild_log_group_name" {
+  value = module.monitoring.codebuild_log_group_name
+}
+
+output "codebuild_log_group_arn" {
+  value = module.monitoring.codebuild_log_group_arn
+}
+
+output "codepipeline_role_arn" {
+  value = module.iam.codepipeline_role_arn
+}
