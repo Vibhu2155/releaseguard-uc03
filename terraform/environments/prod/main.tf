@@ -176,3 +176,36 @@ output "artifact_bucket_arn" {
   value = module.storage.artifact_bucket_arn
 }
 
+
+module "autoscaling" {
+  source = "../../modules/autoscaling"
+
+  project_name = "releaseguard"
+
+  public_subnet_ids = module.networking.public_subnet_ids
+
+  launch_template_id      = module.compute.launch_template_id
+  launch_template_version = module.compute.launch_template_version
+
+  target_group_arn = module.loadbalancer.target_group_arn
+
+  min_size         = 2
+  desired_capacity = 2
+  max_size         = 2
+
+  depends_on = [
+    module.iam,
+    module.monitoring,
+    module.storage,
+    module.loadbalancer
+  ]
+}
+
+output "autoscaling_group_name" {
+  value = module.autoscaling.autoscaling_group_name
+}
+
+output "autoscaling_group_arn" {
+  value = module.autoscaling.autoscaling_group_arn
+}
+
