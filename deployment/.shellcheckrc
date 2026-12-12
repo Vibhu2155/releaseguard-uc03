@@ -1,0 +1,13 @@
+# ShellCheck configuration for the deployment bundle.
+#
+# Run ShellCheck from this directory so the file is picked up:
+#   cd deployment && shellcheck -x scripts/*.sh ci/*.sh
+#
+# source-path=SCRIPTDIR resolves the `# shellcheck source=./common.sh`
+# directives relative to each script instead of the current directory, so
+# ShellCheck can follow the shared contract and see that HOOK_NAME is used by
+# the logging helpers.
+source-path=SCRIPTDIR
+
+# The scripts target bash on Amazon Linux 2023 (systemd hosts).
+shell=bash

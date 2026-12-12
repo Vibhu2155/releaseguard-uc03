@@ -1,0 +1,171 @@
+# CodeBuild buildspec for ReleaseGuard UC03 - CampusEvents.
+#
+# Pipeline position: Source -> Build (this file) -> Deploy (CodeDeploy blue/green).
+# Output artifact: BuildArtifact (a zip whose ROOT contains appspec.yml).
+#
+# Required CodeBuild project configuration (for the future pipeline module):
+#   image:      aws/codebuild/standard:7.0   (x86_64, Ubuntu-based Linux image;
+#               it is NOT Amazon Linux 2023 - the build container is Ubuntu, the
+#               deployed target on EC2 is AL2023. They are separate concerns.)
+#   type:       LINUX_CONTAINER, computeType SMALL is enough
+#   runtime:    nodejs 22 + python 3.11 (both declared below; the image must
+#               provide them). Python is only needed by the CI-only AppSpec
+#               schema validator, never by the deployed application.
+#   privileges: privilegedMode is NOT required (no Docker build)
+#   role:       needs s3:PutObject on the pipeline artifact bucket, plus
+#               CloudWatch Logs permissions. No AWS API calls are made here.
+#
+# Everything in this file is fail-fast: there is no `|| true`, no `set +e` and
+# no skipped security step. If a test, an audit, a Trivy scan or a structural
+# check fails, the build fails and no artifact reaches CodeDeploy.
+#
+# Network: 'npm ci' reaches registry.npmjs.org, and Trivy downloads its
+# vulnerability database from ghcr.io/aquasecurity/trivy-db on first use (the
+# pinned binary itself comes from GitHub releases). All three are public
+# internet hosts. AWS VPC endpoints only expose AWS services, so they do NOT
+# provide access to registry.npmjs.org, github.com or ghcr.io.
+#
+# The approved CodeBuild project (terraform/modules/pipeline) has NO vpc_config,
+# so the build runs on CodeBuild's AWS-managed networking, which already has
+# public internet egress: no NAT gateway, subnet or VPC endpoint is involved. If
+# a VPC is ever attached instead, real egress must be provided explicitly (NAT
+# gateway or HTTP proxy). Attaching the project to a "public" subnet is NOT
+# sufficient: CodeBuild does not assign a public IP address to its VPC ENIs, so
+# a route to an internet gateway alone still gives no access to
+# registry.npmjs.org. Without egress the build fails at the npm or Trivy step -
+# it is never skipped.
+#
+# YAML parsing: deployment/ci/validate_appspec.py parses appspec.yml with PyYAML
+# and validates the CodeDeploy schema structurally, because a `type: file` scalar
+# is valid YAML but invalid to CodeDeploy - that exact defect failed deployment
+# d-207QKN66M in BeforeInstall. PyYAML is pinned to 6.0.1 and installed in the
+# install phase below; it is CI-only, since the validator lives in deployment/ci/
+# and is never staged into the deployment artifact.
+#
+# ONE interpreter: `python3` is declared as 3.11 in runtime-versions below, the
+# install phase asserts that exact minor version, installs PyYAML with
+# `python3 -m pip`, and every validator call (verify_artifact.sh,
+# test_appspec_validation.sh) also invokes `python3`. There is no second
+# interpreter and no virtualenv, so the PyYAML that gets installed is the PyYAML
+# that gets imported. If the image ever stops shipping 3.11 the build fails at
+# the assertion instead of validating with a different runtime.
+
+version: 0.2
+
+env:
+  shell: /bin/bash
+  variables:
+    APP_DIR: application
+    ARTIFACT_DIR: deployment/build/staging
+    TRIVY_INSTALL_DIR: /usr/local/bin
+    TRIVY_CACHE_DIR: /tmp/trivy-cache
+  exported-variables:
+    - APP_VERSION
+    - RELEASE_COMMIT
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+      # Needed only by the CI-only AppSpec schema validator (PyYAML 6.0.1).
+      # Declaring it here puts 3.11 first on PATH, so `python3` below and every
+      # `python3` inside deployment/ci/ resolve to the same interpreter.
+      python: 3.11
+    commands:
+      - set -Eeuo pipefail
+      - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      - echo "== Toolchain =="
+      - node --version
+      - npm --version
+      - python3 --version
+      - bash --version | head -n 1
+      # The deployment contract is Node.js 22.x; fail loudly on a drifted image
+      # instead of producing an artifact that the EC2 runtime cannot run.
+      - node --version | grep -Eq '^v22\.' || { echo "Node.js 22.x is required by the deployment contract" >&2; exit 1; }
+      # PyYAML 6.0.1 ships wheels for CPython 3.11 and is what this build was
+      # validated against. Pinning the interpreter keeps `python3 -m pip` and the
+      # validator's `python3` provably identical.
+      - python3 --version | grep -Eq '^Python 3\.11\.' || { echo "Python 3.11.x is required for the pinned PyYAML CI dependency" >&2; exit 1; }
+      - python3 -c 'import sys; print("interpreter:", sys.executable)'
+      - echo "== Installing pinned Trivy =="
+      - bash deployment/ci/install_trivy.sh "$TRIVY_INSTALL_DIR"
+      - trivy --version
+      # PyYAML backs deployment/ci/validate_appspec.py, which parses appspec.yml
+      # and validates the CodeDeploy schema. Pinned so the gate cannot change
+      # behaviour under the pipeline; CI-only, never shipped to an instance.
+      - echo "== Installing pinned PyYAML for AppSpec schema validation =="
+      - python3 -m pip --version
+      - python3 -m pip install --quiet --disable-pip-version-check "pyyaml==6.0.1"
+      - python3 -c 'import yaml, sys; print("PyYAML", yaml.__version__, "on", sys.version.split()[0])'
+      # Fail here, not in the build phase, if the module landed somewhere the
+      # validator's interpreter cannot see.
+      - python3 -c 'import yaml; assert yaml.__version__ == "6.0.1", yaml.__version__' || { echo "PyYAML 6.0.1 is not importable by python3" >&2; exit 1; }
+
+  pre_build:
+    commands:
+      - set -Eeuo pipefail
+      - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      # Subshell: npm must run inside application/ without moving the build
+      # shell, so every later path stays relative to the source root.
+      - echo "== Installing dependencies (npm ci) =="
+      - ( cd "$APP_DIR" && npm ci --no-audit --no-fund )
+      - echo "== Automated tests (node:test + Supertest + process lifecycle) =="
+      - ( cd "$APP_DIR" && npm test )
+      - echo "== Dependency audit (fails on high or critical) =="
+      - ( cd "$APP_DIR" && npm audit --audit-level=high )
+      - echo "== Trivy scan for dependency vulnerabilities (HIGH, CRITICAL) =="
+      - >-
+        trivy fs
+        --scanners vuln
+        --severity HIGH,CRITICAL
+        --exit-code 1
+        --no-progress
+        --cache-dir "$TRIVY_CACHE_DIR"
+        --skip-dirs "$APP_DIR/node_modules"
+        .
+      - echo "== Trivy scan for committed secrets =="
+      - >-
+        trivy fs
+        --scanners secret
+        --exit-code 1
+        --no-progress
+        --cache-dir "$TRIVY_CACHE_DIR"
+        --skip-dirs ".git"
+        --skip-dirs "$APP_DIR/node_modules"
+        .
+
+  build:
+    commands:
+      - set -Eeuo pipefail
+      - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      # Verifies appspec.yml, hook paths, bash -n on every deployment script and
+      # LF line endings before anything is staged.
+      - echo "== Validating deployment scripts and AppSpec =="
+      - bash deployment/scripts/verify_artifact.sh
+      - echo "== AppSpec schema regression tests =="
+      - bash deployment/ci/test_appspec_validation.sh
+      - echo "== Packaging the allowlisted artifact =="
+      - bash deployment/scripts/package_artifact.sh
+      - echo "== Verifying the staged artifact =="
+      - bash deployment/scripts/verify_artifact.sh --staging "$ARTIFACT_DIR"
+
+  post_build:
+    commands:
+      - set -Eeuo pipefail
+      - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      - APP_VERSION="$(node -p "require('./$ARTIFACT_DIR/release-manifest.json').version")"
+      - export APP_VERSION
+      - RELEASE_COMMIT="$(node -p "require('./$ARTIFACT_DIR/release-manifest.json').source.commit")"
+      - export RELEASE_COMMIT
+      - echo "== Build succeeded for $APP_VERSION at $RELEASE_COMMIT =="
+      - cat "$ARTIFACT_DIR/release-manifest.json"
+
+# The staging directory IS the artifact: CodeBuild zips it for CodePipeline, so
+# appspec.yml ends up at the zip root (not nested) and the directory structure
+# is preserved. S3 storage is handled by the pipeline action, using Member 1's
+# artifact bucket - no bucket is referenced or created here.
+artifacts:
+  name: BuildArtifact
+  base-directory: deployment/build/staging
+  files:
+    - '**/*'
