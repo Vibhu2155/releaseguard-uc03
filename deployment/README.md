@@ -12,18 +12,29 @@ deployment/
   ci/install_trivy.sh             pinned Trivy installer used by the build
 ```
 
-> **Status.** Everything here was validated locally (syntax, structure, artifact
-> contents, unit parsing, application behaviour). **Nothing in this bundle has
-> been executed on AWS.** CodeBuild, CodeDeploy, EC2 and systemd-on-EC2 are not
-> available on the developer machine, so a successful local check does **not**
-> prove a successful AWS deployment. See [What is not verified](#what-is-not-verified).
+> **Status: executed on AWS.** This bundle was validated locally (syntax, structure,
+> artifact contents, unit parsing, application behaviour) and has since run on real
+> EC2 through CodeBuild and CodeDeploy: the build produced a 21-file artifact,
+> `d-TWOC5SX6M` deployed release 2.0.0 successfully, `d-0KF5GU17M` failed in the
+> deliberate `AfterAllowTraffic` hook, and CodeDeploy rolled back automatically
+> (`d-BQR4WRUW9`). Verified results:
+> [`docs/DEMO-EVIDENCE.md`](../docs/DEMO-EVIDENCE.md).
+>
+> **Historical status (pre-deployment record):** everything here was validated
+> locally, and **nothing in this bundle had been executed on AWS**. CodeBuild,
+> CodeDeploy, EC2 and systemd-on-EC2 are not available on the developer machine, so
+> a successful local check does **not** prove a successful AWS deployment. The gaps
+> that note listed are kept under
+> [What is not verified](#what-is-not-verified) with their current status.
 
 ---
 
 ## 1. Deployment contract
 
-The Master Chat approved configuration this bundle implements. It is a
-**proposal** until Member 1 confirms the infrastructure side.
+The Master Chat approved configuration this bundle implements. It was a **proposal** until
+Member 1 confirmed the infrastructure side; the AWS deployments below confirm it in practice — the
+hooks ran against the paths, user, port and log group in this table, and `ValidateService` checks the
+version reported by `/version` against the installed `package.json` on every release.
 
 | Item | Value |
 | --- | --- |
@@ -456,6 +467,14 @@ bash deployment/scripts/start.sh            # "must run as root"
 
 ## What is not verified
 
+**Outcome.** Most rows below have since been exercised on AWS: the hooks ran on AL2023 under systemd,
+CodeBuild executed `buildspec.yml`, CodeDeploy ran the full blue-green lifecycle including an automatic
+rollback, and the artifact's executable hook bits survived into the real deployment. The table is kept
+as written because it records which claims were unproven *before* the first deployment — that honesty is
+part of the evidence. Four rows remain genuinely unverified after the AWS runs: CloudWatch log
+delivery of `/var/log/releaseguard/application.log`, `TimeoutStopSec` behaviour under load, a Trivy scan
+of the *installed* `node_modules`, and the local archive mode bits (a DrvFs quirk on this workstation).
+
 | Item | Why | How to verify |
 | --- | --- | --- |
 | Any hook against real systemd/AL2023 | no AL2023, no systemd in the dev environment | first green deployment, then `journalctl`/CodeDeploy log |
@@ -472,6 +491,12 @@ bash deployment/scripts/start.sh            # "must run as root"
 ---
 
 ## 11. Remaining dependencies on Member 1
+
+> **Status: all seven items were satisfied before the first deployment.** Node.js 22, the CodeDeploy and
+> CloudWatch agents, npm registry egress, the CodeBuild project, the CodeDeploy application/deployment
+> group, the artifact bucket with its IAM roles and the log-retention policy are all in place, and the
+> releases below were deployed through them. The list is kept as the historical hand-off record; the one
+> item still open in practice is log rotation inside the instance (see § 8).
 
 1. Confirm or correct the deployment contract in §1 (paths, user, port, log group).
 2. Provide Node.js 22.x system-wide and the CodeDeploy + CloudWatch agents.

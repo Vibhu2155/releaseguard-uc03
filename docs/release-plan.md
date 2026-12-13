@@ -1,17 +1,24 @@
 # ReleaseGuard UC03 — V2 and V3 release plan
 
-Status: **V1 released, V2 and V3 planned only.** V1 (CampusEvents 1.0.0) is
-publicly accessible, served from the corrected artifact built from commit
-`d9f3f28`. **Nothing in V2 or V3 is implemented**: no branch, no code, no
-deployment, and no automatic rollback has been demonstrated.
+> **Historical plan — status superseded.** This document was written before V2 and V3
+> existed, and it is kept as the design record for the release sequence. The work it
+> plans has since been carried out on AWS: V1, V2 and V3 were all built and deployed,
+> the deliberate failure was moved from `ValidateService` to `AfterAllowTraffic`, and
+> CodeDeploy performed a real automatic rollback (`d-0KF5GU17M` → `d-BQR4WRUW9`).
+> Read the statements below as *the plan*, not as the current state. Verified results:
+> [`docs/DEMO-EVIDENCE.md`](DEMO-EVIDENCE.md). Current overview: [`README.md`](../README.md).
 
-| Release | Version | State |
-| --- | --- | --- |
-| V1 | 1.0.0 | **Publicly accessible** from artifact `d9f3f28` (reported by Member 1). Formal P0 closure of failed deployment `d-207QKN66M` still awaits Member 1's recorded redeployment evidence. |
-| V2 | 2.0.0 | **Planned** — §2. Not implemented. |
-| V3 | 3.0.0 | **Planned** — §3. Not implemented. Automatic rollback is a design assumption until §3.6 is satisfied by real AWS evidence. |
+| Release | Version | State when planned | Final outcome |
+| --- | --- | --- | --- |
+| V1 | 1.0.0 | Publicly accessible from artifact `d9f3f28` (reported by Member 1) | **Released** — deployment `d-1KZ8HYGW9` succeeded; V1 served production |
+| V2 | 2.0.0 | **Planned** — §2. Not implemented. | **Released** — deployment `d-TWOC5SX6M` succeeded; traffic moved 1.0.0 → 2.0.0 |
+| V3 | 3.0.0 | **Planned** — §3. Automatic rollback a design assumption until §3.6 was satisfied by real AWS evidence. | **Built and deployed twice.** `d-8UDPWNZ6M` failed in `ValidateService` — pre-traffic containment, no rollback deployment. `d-0KF5GU17M` failed in `AfterAllowTraffic` — CodeDeploy created rollback `d-BQR4WRUW9` (`codeDeployRollback`, `Succeeded`, ≈ 2 min 22 s) |
 
-V2 and V3 will be separate, reviewed feature branches; neither is merged.
+V2 and V3 were separate, reviewed feature branches (`release/v2`, `release/v3`), and both
+were merged. Statements in the sections below that the AWS runs have superseded are
+marked inline; the original text is preserved rather than deleted, because how the design
+changed — especially the move from `ValidateService` to `AfterAllowTraffic` — is part of
+the record.
 
 Related documents: `deployment/README.md` (deployment contract), `scripts/README.md`
 (availability measurement), `docs/integration-checklist.md` (evidence checklist).
@@ -27,7 +34,7 @@ deployment time:
 | Release | Version | Purpose | Outcome |
 | --- | --- | --- | --- |
 | V1 | 1.0.0 | Baseline: event dashboard, filters, details, health/version APIs. | Released and publicly accessible (artifact from `d9f3f28`); P0 closure pending Member 1 evidence. |
-| V2 | 2.0.0 | Known-good change: visibly different UI, proves a real release moved traffic. | **Planned outcome:** once released, V2 becomes the rollback target that V3 is rolled back to. It has not been released. |
+| V2 | 2.0.0 | Known-good change: visibly different UI, proves a real release moved traffic. | **Planned outcome:** once released, V2 becomes the rollback target that V3 is rolled back to. *(Historical: V2 was released as `d-TWOC5SX6M` and did become the revision the rollback restored.)* |
 | V3 | 3.0.0 | Deliberately failing revision: proves the validation gate and automatic rollback. | Must **not** reach production traffic. |
 
 V2 proves *a release works*. V3 proves *a bad release is caught*. Without V2
@@ -287,7 +294,15 @@ aws deploy list-deployment-instances --deployment-id <failed-id> --region ap-sou
 
 ### 3.6 What must be proven, and what is still an assumption
 
-Proven only with real AWS evidence (pending):
+**Outcome, recorded after the AWS runs.** Every item below was observed on the real account:
+`d-8UDPWNZ6M` failed pre-traffic and produced no rollback deployment; `d-0KF5GU17M` failed
+post-traffic and CodeDeploy created rollback `d-BQR4WRUW9` (creator `codeDeployRollback`,
+status `Succeeded`); 3.0.0 responses were confined to the shift window (47 of 110 probes) and
+production returned to 2.0.0 for the 574 probes that followed; both alarms stayed `OK`. The
+list is kept in its original form because it is the acceptance criteria that were used —
+see [`docs/DEMO-EVIDENCE.md`](DEMO-EVIDENCE.md).
+
+Proven only with real AWS evidence (pending at the time of writing):
 
 - the failed deployment is recorded as `Failed`;
 - a rollback deployment exists, targets the V2 revision, and `Succeeded`;

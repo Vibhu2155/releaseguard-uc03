@@ -1,5 +1,13 @@
 # ReleaseGuard UC03 — integration and demo evidence checklist
 
+> **Historical checklist — status superseded.** This document was the acceptance list used
+> *before* the pipeline and the releases existed. Every AWS item that was pending here has
+> since been observed on the real account: the pipeline ran, the build gates passed, V1 and
+> V2 were released, V3 failed twice in two different places, and CodeDeploy performed an
+> automatic rollback. The checklist is kept as written — the pending markers are the record
+> of what was unknown at the time — with the final outcomes recorded in § 0 and in the
+> closing summary. Verified results: [`docs/DEMO-EVIDENCE.md`](DEMO-EVIDENCE.md).
+
 One list of everything that must be true before the demonstration is recorded,
 split into what has been **verified locally** and what still needs **real AWS
 evidence**.
@@ -19,16 +27,19 @@ deployment bundle `deployment/`, measurement tool `scripts/measure_availability.
 
 ## 0. Release status — completed vs planned
 
-| Item | State | Basis |
-| --- | --- | --- |
-| V1.0.0 (1.0.0) publicly accessible | **Completed** | Served by the corrected artifact from commit `d9f3f28` (reported by Member 1). The `/health`, `/version` and homepage checks in §1 are the observable side of it. |
-| P0 closure (failed deployment `d-207QKN66M`) | **Pending** | The AppSpec defect is fixed and gated locally (§5, §6), and a redeployment has since served V1. **Formal P0 closure still awaits Member 1's recorded redeployment evidence**; this repository does not close the failed deployment itself. |
-| V2.0.0 | **Planned only** | `docs/release-plan.md` §2. No branch, no code, no deployment. |
-| V3.0.0 | **Planned only** | `docs/release-plan.md` §3. No branch, no code, no deployment. |
-| Automatic rollback | **Not demonstrated** | Requires the controlled V3 run in §12. No rollback deployment has been observed, so no rollback claim is made anywhere in this repository. |
+| Item | State when planned | Basis | Final outcome on AWS |
+| --- | --- | --- | --- |
+| V1.0.0 (1.0.0) publicly accessible | **Completed** | Served by the corrected artifact from commit `d9f3f28` (reported by Member 1). The `/health`, `/version` and homepage checks in §1 are the observable side of it. | Released — deployment `d-1KZ8HYGW9` succeeded |
+| P0 closure (failed deployment `d-207QKN66M`) | **Pending** | The AppSpec defect is fixed and gated locally (§5, §6), and a redeployment has since served V1. **Formal P0 closure still awaits Member 1's recorded redeployment evidence**; this repository does not close the failed deployment itself. | The schema gate now runs in every build (23/23 regression cases pass), and no later deployment failed in `BeforeInstall` for that reason. Formal P0 closure remains Member 1's record to close. |
+| V2.0.0 | **Planned only** | `docs/release-plan.md` §2. No branch, no code, no deployment. | Released — deployment `d-TWOC5SX6M` succeeded; traffic moved 1.0.0 → 2.0.0 |
+| V3.0.0 | **Planned only** | `docs/release-plan.md` §3. No branch, no code, no deployment. | Built and deployed twice: `d-8UDPWNZ6M` failed in `ValidateService` (pre-traffic containment, no rollback deployment); `d-0KF5GU17M` failed in `AfterAllowTraffic` |
+| Automatic rollback | **Not demonstrated** | Requires the controlled V3 run in §12. No rollback deployment had been observed at the time of writing. | **Demonstrated** — rollback deployment `d-BQR4WRUW9`, creator `codeDeployRollback`, status `Succeeded`, ≈ 2 min 22 s, production restored to 2.0.0 |
 
-Do not describe V2 or V3 as released, and do not describe rollback as working,
-until the rows above change on evidence.
+The rows above are now closed on evidence, so V2 and V3 may be described as released and
+rollback as demonstrated — with one qualification that must survive every retelling:
+`d-8UDPWNZ6M` is **pre-traffic containment**, not a rollback. The single automatic-rollback
+event is `d-0KF5GU17M` → `d-BQR4WRUW9`.
+
 
 ---
 
@@ -333,7 +344,11 @@ returns non-zero.
 
 ---
 
-## Summary of current state
+## Summary of state when this checklist was written
+
+> This table is the **pre-deployment snapshot**, kept unchanged. It is not the current state:
+> V1, V2 and V3 have since been deployed, V3 failed twice, and the automatic rollback was
+> observed. Final outcomes are in § 0 above and in [`DEMO-EVIDENCE.md`](DEMO-EVIDENCE.md).
 
 | Area | Local | AWS |
 | --- | --- | --- |
