@@ -290,6 +290,119 @@ else
   fi
 fi
 
+# --- 10. Lifecycle hook parsing (AWK portability) ---------------------------
+#
+# Background: CodeBuild releaseguard-build:b43fc22e failed BUILD in
+# `verify_artifact.sh` with all five hooks reported missing while the schema, the
+# file mappings, systemd, bash -n and the LF checks passed. The hook parser used
+# an interval expression, `^[[:space:]]{2}[A-Za-z]+:`, which AWK implementations
+# without interval support read as three literal characters - so the pattern
+# never matched, the hook name stayed empty and every hook looked absent.
+#
+# These cases drive the REAL verifier against a copy of the repository whose
+# appspec.yml has been altered, so a regression here cannot hide behind an
+# isolated regular expression test.
+section "lifecycle hook parsing (AWK portability)"
+
+REQUIRED_HOOKS="ApplicationStop BeforeInstall AfterInstall ApplicationStart ValidateService"
+
+# The hook parser must not reintroduce an interval expression: it is the one
+# construct in this file that is not portable across AWK implementations.
+if grep -nE '\[\[:space:\]\]\{[0-9]+(,[0-9]*)?\}' "$VERIFIER" >/dev/null 2>&1; then
+  bad "the hook parser uses an interval expression ({}), which older AWK implementations do not support"
+else
+  ok "the hook parser uses no interval expressions (portable across AWK implementations)"
+fi
+
+# run_verifier_with <appspec> <logfile>  -> verifier exit status
+# Builds a throwaway repository root around the given AppSpec and runs the real
+# deployment/scripts/verify_artifact.sh from it.
+run_verifier_with() {
+  local appspec="$1" log="$2" repo
+  repo="${WORK}/repo-$(basename "${appspec%.yml}")"
+  rm -rf "$repo"
+  mkdir -p "$repo"
+  cp "$appspec" "${repo}/appspec.yml"
+  cp "${REPO_ROOT}/buildspec.yml" "${repo}/buildspec.yml"
+  cp -R "${REPO_ROOT}/deployment" "${repo}/deployment"
+  bash "${repo}/deployment/scripts/verify_artifact.sh" >"$log" 2>&1
+}
+
+# drop_hook <hook-name> <out-file>
+drop_hook() {
+  python3 - "$APPSPEC" "$2" "$1" <<'PY'
+import re
+import sys
+
+source, target, hook = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = open(source, encoding="utf-8").read().splitlines(keepends=True)
+out, index, removed = [], 0, False
+while index < len(lines):
+    if lines[index].rstrip("\n") == f"  {hook}:":
+        index += 1
+        while index < len(lines) and not re.match(r"^  [A-Za-z]+:\s*$", lines[index]):
+            index += 1
+        removed = True
+        continue
+    out.append(lines[index])
+    index += 1
+if not removed:
+    raise SystemExit(f"hook {hook} not found in {source}")
+open(target, "w", encoding="utf-8", newline="\n").write("".join(out))
+PY
+}
+
+# 10a. All five hooks are accepted.
+status=0
+run_verifier_with "$APPSPEC" "${WORK}/hooks-all.log" || status=$?
+if [ "$status" -eq 0 ]; then
+  missing_hook_ok=1
+  for hook in $REQUIRED_HOOKS; do
+    grep -qF "hook ${hook} location is bundle-relative:" "${WORK}/hooks-all.log" || missing_hook_ok=0
+  done
+  if [ "$missing_hook_ok" -eq 1 ]; then
+    ok "the verifier accepts all five lifecycle hooks"
+  else
+    bad "the verifier passed but did not confirm all five hook locations"
+    grep -F 'hook ' "${WORK}/hooks-all.log" >&2 || true
+  fi
+else
+  bad "the verifier rejected the valid AppSpec (exit ${status})"
+  grep -F 'FAIL' "${WORK}/hooks-all.log" >&2 || true
+fi
+
+# 10b. Each required hook is rejected independently when it is genuinely absent.
+for hook in $REQUIRED_HOOKS; do
+  drop_hook "$hook" "${WORK}/missing-${hook}.yml"
+  status=0
+  run_verifier_with "${WORK}/missing-${hook}.yml" "${WORK}/missing-${hook}.log" || status=$?
+
+  if [ "$status" -eq 0 ]; then
+    bad "accepted an AppSpec with ${hook} removed"
+    continue
+  fi
+
+  if ! grep -qF "hook ${hook} is missing from appspec.yml" "${WORK}/missing-${hook}.log"; then
+    bad "rejected the AppSpec without ${hook}, but not with a missing-${hook} diagnostic"
+    continue
+  fi
+
+  # The other four must still be recognised: a parser that loses every hook
+  # (the historical defect) would otherwise satisfy the check above.
+  others_ok=1
+  for other in $REQUIRED_HOOKS; do
+    [ "$other" = "$hook" ] && continue
+    grep -qF "hook ${other} location is bundle-relative:" "${WORK}/missing-${hook}.log" || others_ok=0
+  done
+
+  if [ "$others_ok" -eq 1 ]; then
+    ok "rejects an AppSpec missing only ${hook} (the other four still parse)"
+  else
+    bad "removing ${hook} also broke parsing of another hook - the parser is not reading hook headers"
+    grep -F 'hook ' "${WORK}/missing-${hook}.log" >&2 || true
+  fi
+done
+
 # --- Summary ----------------------------------------------------------------
 printf '\n[%s] %d passed, %d failed\n' "$HOOK_NAME" "$passed" "$failed"
 if [ "$failed" -ne 0 ]; then
