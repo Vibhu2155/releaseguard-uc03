@@ -1,6 +1,6 @@
 {
   "name": "campusevents",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "CampusEvents - college event discovery portal for the ReleaseGuard UC03 blue-green CI/CD pipeline.",
   "license": "UNLICENSED",
