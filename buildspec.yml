@@ -153,6 +153,20 @@ phases:
     commands:
       - set -Eeuo pipefail
       - cd "${CODEBUILD_SRC_DIR:-$(pwd)}"
+      # CODEBUILD_BUILD_SUCCEEDING is 1 while the build is still good and becomes
+      # 0 as soon as an earlier phase fails. When that has happened the staging
+      # directory may never have been created, so reading the manifest here would
+      # add a confusing second error on top of the real one. Report and return
+      # WITHOUT touching the build result: this phase must never set that variable
+      # and must never mask the original failure. (Unset locally -> treated as
+      # succeeding, so the local run still exercises the manifest path.)
+      - |
+        if [ "${CODEBUILD_BUILD_SUCCEEDING:-1}" != "1" ]; then
+          echo "== Build already failed in an earlier phase; skipping release metadata =="
+          exit 0
+        fi
+      # Reached only when every earlier phase passed, so the manifest MUST exist
+      # and parse: a missing or invalid manifest still fails the build here.
       - APP_VERSION="$(node -p "require('./$ARTIFACT_DIR/release-manifest.json').version")"
       - export APP_VERSION
       - RELEASE_COMMIT="$(node -p "require('./$ARTIFACT_DIR/release-manifest.json').source.commit")"
