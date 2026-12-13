@@ -170,7 +170,7 @@ V3 is a **deployment-stage** failure, not a build-stage failure.
 
 | | Build-stage failure | Deployment-stage failure (V3) |
 | --- | --- | --- |
-| Where it fails | CodeBuild, before an artifact exists | CodeDeploy `ValidateService`, after the artifact is built and installed on the replacement instances |
+| Where it fails | CodeBuild, before an artifact exists | CodeDeploy `AfterAllowTraffic`, after the artifact is built and installed and the replacement instance is registered with the target group |
 | Pipeline result | Build stage fails, Deploy stage never runs | Build succeeds, approval granted, Deploy fails |
 | Proves | The pipeline blocks a broken build | **The validation gate and automatic rollback work** |
 
@@ -183,10 +183,12 @@ second row demonstrates it.
 - The application itself stays valid: `npm test`, `npm audit` and the Trivy scans
   must all pass, so the failure cannot be confused with a broken build.
 - The failure is deterministic — it must fail every time, not intermittently.
-- It occurs in `ValidateService`, which CodeDeploy runs **after** the replacement
-  instances are installed and started and **before** production traffic is
-  shifted to them. (Documented CodeDeploy ordering; confirm it against the actual
-  deployment event timeline — see §3.6.)
+- It occurs in `AfterAllowTraffic`, which CodeDeploy runs **after** the replacement
+  instance is registered with the target group — i.e. after traffic rerouting has
+  started — so a failure there requires an automatic rollback rather than a
+  pre-traffic containment. (Documented CodeDeploy ordering for EC2/On-Premises
+  blue-green; confirm it against the actual deployment event timeline — see
+  §3.7.)
 - No AWS sabotage: no IAM changes, no security-group edits, no ALB or ASG
   changes, no CodeDeploy configuration changes.
 - The change is a single, clearly marked block that is trivially revertible.
@@ -217,6 +219,12 @@ Why this shape:
 - It reuses the existing `fail()` helper, so the exit status, log format and
   CodeDeploy hook failure are exactly the production path.
 - It is ~6 lines and one `if` block: the cleanup diff is a pure revert.
+
+**Superseded by §3.7 (M2.16).** This block has been removed from
+`deployment/scripts/validate.sh`, and the deliberate failure now lives in
+`deployment/scripts/after_allow_traffic.sh`: a failure in `ValidateService`
+happens before traffic rerouting, so CodeDeploy reports that no rollback was
+needed and no rollback deployment is created.
 
 ### 3.4 Preconditions before starting the demonstration
 
@@ -251,8 +259,9 @@ switch itself is covered rather than only its aftermath.
    continuous run; do not stop it at the failure and restart it later.
 4. **Grant the production approval** in the `ProductionApproval` stage, only once
    the demonstration is authorised and step 3 is confirmed recording.
-5. **Observe the controlled deployment failure** — `ValidateService` fails on the
-   replacement instances, before production traffic is shifted to them.
+5. **Observe the controlled deployment failure** — `AfterAllowTraffic` fails on
+   the replacement instances, after they are registered with the target group and
+   traffic rerouting has started (§3.7).
 6. **Observe the automatic rollback and its stabilisation** — record from the
    CodeDeploy console / API:
    - the failed deployment ID,
@@ -282,28 +291,91 @@ Proven only with real AWS evidence (pending):
 
 - the failed deployment is recorded as `Failed`;
 - a rollback deployment exists, targets the V2 revision, and `Succeeded`;
-- production traffic never served 3.0.0 (the measurement CSV shows `2.0.0`
-  throughout, with no `3.0.0` rows);
+- how much 3.0.0 traffic was actually served before the rollback finished. With
+  the corrected design a brief 3.0.0 or mixed 2.0.0/3.0.0 response is possible,
+  so the measurement CSV may contain `3.0.0` rows; that is recorded as it is, not
+  explained away (§3.7);
 - ALB health stayed green during the attempt.
 
-**Assumption to verify, not assert:** that the traffic shift is skipped entirely
-because `ValidateService` fails on the replacement fleet. CodeDeploy's documented
-behaviour is that the hook runs before the replacement fleet receives production
-traffic, but the actual event timeline must be read from the deployment events
-before this is claimed as demonstrated. If the timeline shows any traffic shift
-before the failure, say so and adjust the V3 design rather than the narrative.
+**Assumption to verify, not assert:** the first V3 attempt failed in
+`ValidateService` and CodeDeploy reported that automatic rollback was not needed
+because traffic rerouting had not started. That is a valid **pre-traffic
+containment** — no production request reached V3 — but it produced no rollback
+deployment, so it does not demonstrate automatic rollback. The corrected design
+(§3.7) moves the failure to `AfterAllowTraffic`, and its claim must be supported
+by the AWS lifecycle records, not by the fact that the service stayed up.
 
 Do not state that rollback "works" until the rollback deployment ID and its
 `Succeeded` status have been observed.
 
-### 3.7 Cleanup
+### 3.7 Corrected post-traffic failure (M2.16)
 
-- A single revert commit removing the temporary block from
-  `deployment/scripts/validate.sh`, on the same V3 branch, reviewed as a PR.
+The first V3 attempt failed in `ValidateService`. CodeDeploy recorded the
+deployment as failed, but reported that automatic rollback was **not necessary**
+because traffic rerouting had not started. That result is a valid containment
+outcome — no production request ever reached V3 — but it is not evidence that
+automatic rollback works: no rollback deployment was created, so nothing was
+rolled back.
+
+A rollback can only be demonstrated by failing **after** traffic rerouting has
+started, so the deliberate failure moved out of `ValidateService`:
+
+| Event | Runs | Traffic state | A failure here means |
+| --- | --- | --- | --- |
+| `ValidateService` | before target-group registration | nothing shifted yet | pre-traffic containment; no rollback needed |
+| `AllowTraffic` | agent registers the replacement instance | rerouting starts | (agent-run, cannot be overridden) |
+| `AfterAllowTraffic` | after that registration | instance is receiving traffic | post-traffic failure; CodeDeploy must roll back |
+
+`deployment/scripts/validate.sh` is back to normal validation only, so a healthy
+3.0.0 instance passes it. `deployment/scripts/after_allow_traffic.sh` reads the
+installed release version from `/opt/uc03-app/package.json` and fails for 3.0.0
+with `V3 demonstration: deliberate AfterAllowTraffic failure for revision
+3.0.0`; every other version exits 0, and a missing or unreadable `package.json`
+produces its own release-identity diagnostic instead of the deliberate one. The
+check is keyed on the version, so it fires on **every** 3.0.0 replacement
+instance that reaches the hook, not only on the last one. The hook stops nothing,
+changes no target registration and calls no AWS API.
+
+Blue-green specifics to verify in AWS rather than assume:
+
+- The deployment group is EC2/On-Premises blue-green with `OneAtATime`, so
+  traffic is rerouted one instance at a time.
+- AWS documents an exception: if registration fails on the **last** instance, the
+  deployment can end without a traffic reroute. Whether this deployment produced
+  a rollback is therefore a property of the actual deployment records, not
+  something inferred from the hook's exit code.
+- Temporary 3.0.0 responses, or mixed 2.0.0/3.0.0 responses while the reroute is
+  in progress, are **possible**. The demonstration records what was served; it
+  does not claim no V3 request was ever answered.
+- Automatic rollback is verified by a separate rollback deployment ID with status
+  `Succeeded`, plus the lifecycle event records — not by the failed deployment
+  alone.
+- After the rollback, V2 health (`/health`), version (`/version` = 2.0.0) and
+  target-group health must be confirmed directly.
+- The availability CSV is a **sample**. It cannot prove zero downtime and cannot
+  prove every request succeeded; an absence of failed samples is reported as
+  exactly that.
+
+References (EC2/On-Premises semantics, not ECS or Lambda):
+
+- AppSpec lifecycle hooks —
+  <https://docs.aws.amazon.com/codedeploy/latest/userguide/reference-appspec-file-structure-hooks.html>
+- Deployment configurations (`OneAtATime`, blue/green) —
+  <https://docs.aws.amazon.com/codedeploy/latest/userguide/deployment-configurations.html>
+- Rollback and redeploy —
+  <https://docs.aws.amazon.com/codedeploy/latest/userguide/deployments-rollback-and-redeploy.html>
+- Blue-green deployment groups —
+  <https://docs.aws.amazon.com/codedeploy/latest/userguide/deployment-groups-create-blue-green.html>
+
+### 3.8 Cleanup
+
+- A single revert commit removing the deliberate failure: the `AfterAllowTraffic`
+  hook entry from `appspec.yml`, `deployment/scripts/after_allow_traffic.sh`, and
+  the artifact-contract references to it (`verify_artifact.sh`,
+  `package_artifact.sh`, the AppSpec regression suite, the hook harness). Reviewed
+  as a PR on the same V3 branch.
 - Do **not** delete the V3 deployment records: they are the evidence.
-- After cleanup, the branch must be indistinguishable from V2 except for the
-  version number. Confirm with `git diff main -- deployment/scripts/validate.sh`
-  being empty.
+- After cleanup, the branch must differ from V2 only by the version number.
 - Keep the V3 version number in history; the next real release is V4 (or V2.1),
   not a reused 3.0.0.
 
@@ -318,7 +390,7 @@ Do not state that rollback "works" until the rollback deployment ID and its
 | 3 | V2 approved at the manual gate and deployed | `v2-during` CSV showing 1.0.0 → 2.0.0 with no failed health probes |
 | 4 | V2 confirmed healthy | `v2-after` CSV, `/version` = 2.0.0 |
 | 5 | V3 PR reviewed and merged | PR showing tests still green |
-| 6 | V3 source and build succeed; approved; ValidateService fails; rollback runs | failed + rollback deployment IDs, `v3-during` CSV showing only 2.0.0 |
+| 6 | V3 source and build succeed; approved; `AfterAllowTraffic` fails after registration; rollback runs | failed + rollback deployment IDs, lifecycle records, `v3-during` CSV recording whatever was served (§3.7) |
 | 7 | V3 fault reverted and reviewed | revert PR, clean `git diff` |
 | 8 | Final state | `/version` = 2.0.0, availability CSV, CloudWatch logs |
 

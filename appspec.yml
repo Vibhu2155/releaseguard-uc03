@@ -14,9 +14,17 @@
 version: 0.0
 os: linux
 
-# Lifecycle order for EC2/On-Premises (simplified):
+# Lifecycle order for EC2/On-Premises blue-green (simplified):
 #   ApplicationStop -> DownloadBundle -> BeforeInstall -> Install
 #   -> AfterInstall -> ApplicationStart -> ValidateService
+#   -> BlockTraffic -> AllowTraffic -> AfterAllowTraffic
+#
+# BlockTraffic and AllowTraffic are the agent's own target-group work (deregister
+# the original instance, register the replacement) and cannot be overridden, so
+# AfterAllowTraffic is the first hook that runs once the load balancer has been
+# given the new revision as a traffic target. A failure before that point is
+# contained without a traffic shift; a failure in AfterAllowTraffic is what
+# requires an automatic rollback.
 #
 # DownloadBundle and Install are performed by the CodeDeploy agent:
 #   * DownloadBundle extracts the revision into
@@ -125,8 +133,20 @@ hooks:
       runas: root
 
   # Bounded /health, /version and / checks. A non-zero exit fails the
-  # deployment and lets CodeDeploy roll back to the previous revision.
+  # deployment and lets CodeDeploy roll back to the previous revision. Runs
+  # BEFORE the replacement instance is registered with the target group, so
+  # traffic has not been rerouted yet.
   ValidateService:
     - location: deployment/scripts/validate.sh
       timeout: 180
+      runas: root
+
+  # Runs AFTER the replacement instance is registered with the load balancer,
+  # i.e. after traffic rerouting has started. This is the post-traffic gate: a
+  # non-zero exit here is a failure CodeDeploy must answer with an automatic
+  # rollback, not a pre-traffic containment. The hook only reads the installed
+  # release version - it never stops the service or changes registrations.
+  AfterAllowTraffic:
+    - location: deployment/scripts/after_allow_traffic.sh
+      timeout: 60
       runas: root

@@ -304,7 +304,7 @@ fi
 # isolated regular expression test.
 section "lifecycle hook parsing (AWK portability)"
 
-REQUIRED_HOOKS="ApplicationStop BeforeInstall AfterInstall ApplicationStart ValidateService"
+REQUIRED_HOOKS="ApplicationStop BeforeInstall AfterInstall ApplicationStart ValidateService AfterAllowTraffic"
 
 # The hook parser must not reintroduce an interval expression: it is the one
 # construct in this file that is not portable across AWK implementations.
@@ -352,7 +352,7 @@ open(target, "w", encoding="utf-8", newline="\n").write("".join(out))
 PY
 }
 
-# 10a. All five hooks are accepted.
+# 10a. All six hooks are accepted.
 status=0
 run_verifier_with "$APPSPEC" "${WORK}/hooks-all.log" || status=$?
 if [ "$status" -eq 0 ]; then
@@ -361,9 +361,9 @@ if [ "$status" -eq 0 ]; then
     grep -qF "hook ${hook} location is bundle-relative:" "${WORK}/hooks-all.log" || missing_hook_ok=0
   done
   if [ "$missing_hook_ok" -eq 1 ]; then
-    ok "the verifier accepts all five lifecycle hooks"
+    ok "the verifier accepts all six lifecycle hooks"
   else
-    bad "the verifier passed but did not confirm all five hook locations"
+    bad "the verifier passed but did not confirm all six hook locations"
     grep -F 'hook ' "${WORK}/hooks-all.log" >&2 || true
   fi
 else
@@ -387,7 +387,7 @@ for hook in $REQUIRED_HOOKS; do
     continue
   fi
 
-  # The other four must still be recognised: a parser that loses every hook
+  # The other five must still be recognised: a parser that loses every hook
   # (the historical defect) would otherwise satisfy the check above.
   others_ok=1
   for other in $REQUIRED_HOOKS; do
@@ -396,7 +396,7 @@ for hook in $REQUIRED_HOOKS; do
   done
 
   if [ "$others_ok" -eq 1 ]; then
-    ok "rejects an AppSpec missing only ${hook} (the other four still parse)"
+    ok "rejects an AppSpec missing only ${hook} (the other five still parse)"
   else
     bad "removing ${hook} also broke parsing of another hook - the parser is not reading hook headers"
     grep -F 'hook ' "${WORK}/missing-${hook}.log" >&2 || true

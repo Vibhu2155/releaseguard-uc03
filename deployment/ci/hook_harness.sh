@@ -378,6 +378,114 @@ else
   fail_case "ordering: the harness recorded no operations to compare"
 fi
 
+printf '\n[hook_harness] post-traffic lifecycle: the V3 revision reaches AfterAllowTraffic\n'
+
+# The idempotency scenario above ends with stop.sh, so the service is inactive.
+# Re-run ApplicationStart to reproduce the real order for these scenarios:
+# ApplicationStart -> ValidateService -> AllowTraffic -> AfterAllowTraffic.
+if run_hook start.sh > "${HARNESS}/start-post-traffic.log" 2>&1; then
+  pass "start.sh re-activates the service for the post-traffic scenarios"
+else
+  fail_case "start.sh could not re-activate the service for the post-traffic scenarios"
+fi
+
+# The repository's own application/package.json is 3.0.0, so this scenario runs
+# against the real V3 release identity rather than a hand-written fixture.
+if run_hook validate.sh > "${HARNESS}/validate-v3.log" 2>&1; then
+  pass "V3 ValidateService exits 0 (normal pre-traffic validation, no deliberate failure)"
+else
+  fail_case "V3 ValidateService rejected a healthy application"
+  sed -n '1,20p' "${HARNESS}/validate-v3.log" >&2
+fi
+
+# A non-zero exit is the POINT of this hook, so the status is asserted rather
+# than allowed to propagate: an intentional failure that escaped as a harness
+# failure would make this file unusable in CI.
+aat_v3_status=0
+run_hook after_allow_traffic.sh > "${HARNESS}/after-allow-traffic-v3.log" 2>&1 || aat_v3_status=$?
+if [ "$aat_v3_status" -eq 1 ] &&
+  grep -qF 'V3 demonstration: deliberate AfterAllowTraffic failure for revision 3.0.0' \
+    "${HARNESS}/after-allow-traffic-v3.log"; then
+  pass "V3 AfterAllowTraffic exits 1 with the deliberate post-traffic diagnostic"
+else
+  fail_case "V3 AfterAllowTraffic did not fail as designed (exit ${aat_v3_status})"
+  sed -n '1,20p' "${HARNESS}/after-allow-traffic-v3.log" >&2
+fi
+
+printf '\n[hook_harness] post-traffic lifecycle: a V2 revision must pass both hooks\n'
+
+# 2.0.0 is the release an automatic rollback returns to, so the same hook has to
+# be a no-op for it. The fixture is written into both package.json copies the
+# harness uses: APP_DIR (what the hooks read) and HARNESS_STATE/app (what the
+# curl stub reports as the served version).
+node -e '
+  const fs = require("node:fs");
+  const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  pkg.version = "2.0.0";
+  fs.writeFileSync(process.argv[2], JSON.stringify(pkg, null, 2) + "\n");
+' "${REPO_ROOT}/application/package.json" "${HARNESS}/v2-package.json"
+
+cp "${HARNESS}/v2-package.json" "${APP}/package.json"
+cp "${HARNESS}/v2-package.json" "${HARNESS_STATE}/app/package.json"
+
+if run_hook validate.sh > "${HARNESS}/validate-v2.log" 2>&1; then
+  pass "V2 ValidateService exits 0"
+else
+  fail_case "V2 ValidateService rejected a healthy 2.0.0 release"
+  sed -n '1,20p' "${HARNESS}/validate-v2.log" >&2
+fi
+
+aat_v2_status=0
+run_hook after_allow_traffic.sh > "${HARNESS}/after-allow-traffic-v2.log" 2>&1 || aat_v2_status=$?
+if [ "$aat_v2_status" -ne 0 ]; then
+  fail_case "V2 AfterAllowTraffic exited ${aat_v2_status}; a rollback target must pass this hook"
+  sed -n '1,20p' "${HARNESS}/after-allow-traffic-v2.log" >&2
+elif grep -qF 'V3 demonstration' "${HARNESS}/after-allow-traffic-v2.log"; then
+  fail_case "the deliberate V3 failure fired for a 2.0.0 release"
+else
+  pass "V2 AfterAllowTraffic exits 0 and never reports the deliberate V3 failure"
+fi
+
+printf '\n[hook_harness] post-traffic lifecycle: invalid release identity is not the V3 failure\n'
+
+mv "${APP}/package.json" "${APP}/package.json.hidden"
+missing_status=0
+run_hook after_allow_traffic.sh > "${HARNESS}/after-allow-traffic-missing.log" 2>&1 || missing_status=$?
+mv "${APP}/package.json.hidden" "${APP}/package.json"
+
+if [ "$missing_status" -eq 1 ] &&
+  grep -qF 'is missing; the installed release identity cannot be read' \
+    "${HARNESS}/after-allow-traffic-missing.log"; then
+  pass "a missing package.json exits 1 with a release-identity diagnostic"
+else
+  fail_case "a missing package.json did not produce the expected diagnostic (exit ${missing_status})"
+  sed -n '1,20p' "${HARNESS}/after-allow-traffic-missing.log" >&2
+fi
+
+printf '{ "name": "campusevents", "version": ' > "${APP}/package.json"
+invalid_status=0
+run_hook after_allow_traffic.sh > "${HARNESS}/after-allow-traffic-invalid.log" 2>&1 || invalid_status=$?
+cp "${REPO_ROOT}/application/package.json" "${APP}/package.json"
+cp "${REPO_ROOT}/application/package.json" "${HARNESS_STATE}/app/package.json"
+
+if [ "$invalid_status" -eq 1 ] &&
+  grep -qF 'the installed release identity is invalid' \
+    "${HARNESS}/after-allow-traffic-invalid.log"; then
+  pass "an unreadable package.json exits 1 with a release-identity diagnostic"
+else
+  fail_case "an unreadable package.json did not produce the expected diagnostic (exit ${invalid_status})"
+  sed -n '1,20p' "${HARNESS}/after-allow-traffic-invalid.log" >&2
+fi
+
+# Neither metadata case may be reported as the deliberate V3 failure: that would
+# make a genuinely broken install look intentional in the deployment log.
+if grep -qF 'V3 demonstration' "${HARNESS}/after-allow-traffic-missing.log" ||
+  grep -qF 'V3 demonstration' "${HARNESS}/after-allow-traffic-invalid.log"; then
+  fail_case "an invalid release identity was reported as the deliberate V3 failure"
+else
+  pass "invalid release metadata never reports the deliberate V3 failure"
+fi
+
 printf '\n[hook_harness] %d failure(s)\n' "$failures"
 [ "$failures" -eq 0 ] || exit 1
 printf '[hook_harness] all mocked lifecycle scenarios passed\n'
