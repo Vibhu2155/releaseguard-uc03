@@ -11,6 +11,13 @@ packaging) → manual approval → CodeDeploy blue-green. A deliberately failing
 prove that a post-traffic failure triggers an **automatic rollback** to the last known-good release,
 and that production was restored to V2.0.0 without manual intervention.
 
+![ReleaseGuard UC03 AWS architecture](docs/images/aws-architecture.png)
+
+*The deployed AWS architecture — four-stage CodePipeline, blue-green CodeDeploy on a single shared
+target group, and the automatic rollback path. Generated from the Terraform in this repository;
+source and regeneration steps are in [docs/diagrams/](docs/diagrams/) and the full detail is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).*
+
 | Item | Value |
 | --- | --- |
 | Course / use case | IT317E — UC03, Blue-Green CI/CD Pipeline for a Production Web App |

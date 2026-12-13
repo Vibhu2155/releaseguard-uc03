@@ -5,6 +5,15 @@ and the CodeDeploy lifecycle that was observed on the real deployments. Everythi
 against the Terraform in `terraform/` and against the deployment records summarised in
 [DEMO-EVIDENCE.md](DEMO-EVIDENCE.md) — not against an intended design.
 
+![ReleaseGuard UC03 AWS architecture](images/aws-architecture.png)
+
+*The deployed architecture, generated from the Terraform by
+[`diagrams/aws_architecture.py`](diagrams/aws_architecture.py). Green is end-user HTTP traffic, blue
+is CI/CD deployment control, orange is the build artifact, grey dotted is membership and log
+shipping, and red is the failure and automatic rollback. The lifecycle diagrams in §5–§7 show the
+same deployment step by step; the rollback sequence is also rendered on its own in
+[`images/blue-green-rollback.png`](images/blue-green-rollback.png).*
+
 **Diagram conventions** (identical in every diagram in this repository):
 
 | Line style | Meaning |
@@ -301,6 +310,12 @@ operational event only.
 The failure was moved to `AfterAllowTraffic`, the first hook that runs once the replacement instance is
 a traffic target. `ValidateService` and `AllowTraffic` therefore had to succeed before the deliberate
 failure could occur.
+
+![Blue-green deployment and automatic rollback](images/blue-green-rollback.png)
+
+*The same sequence as a rendered diagram, generated from the deployment group configuration by
+[`diagrams/blue_green_rollback.py`](diagrams/blue_green_rollback.py): provision the green fleet,
+move traffic to it, fail in `AfterAllowTraffic`, then roll back to the blue fleet.*
 
 ```mermaid
 sequenceDiagram
