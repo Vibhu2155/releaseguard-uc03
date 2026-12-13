@@ -4,13 +4,17 @@ Terraform module for **M2.9 (CodeBuild)**, **M2.10 (CodePipeline)** and
 **M2.12 (manual production approval)**, plus the CodeDeploy deploy action that
 **M2.11** will exercise.
 
-> **Status: implemented and locally validated only.** `terraform fmt -check`,
-> `terraform init -backend=false` and `terraform validate` pass, and the
-> structural checks in [§16](#16-local-validation) return the expected shape.
-> **Nothing here has been applied to AWS.** No CodeBuild build, no CodePipeline
-> execution, no manual approval and no CodeDeploy deployment has been observed.
-> See [§15](#15-first-aws-execution-checklist) for what the first real run must
-> prove.
+> **Status: applied to AWS and exercised end to end.** The module was validated
+> locally (`terraform fmt -check`, `terraform init -backend=false`, `terraform
+> validate`, plus the structural checks in [§16](#16-local-validation)), then applied
+> to account `398915901504` in `ap-south-1` and used for real releases: build
+> `releaseguard-build:88abcb5b-3583-407b-9e78-0cce8ae3c51f`, pipeline execution
+> `1807ee24-5b66-4a96-b365-d7b9b40a4bc8`, manual approval granted at
+> `ProductionApproval`, and a CodeDeploy blue-green deployment that rolled back
+> automatically (`d-0KF5GU17M` → `d-BQR4WRUW9`). The statements below that describe
+> the module as unapplied are the pre-apply record; see
+> [§15](#15-first-aws-execution-checklist) for the outcomes and
+> [`../../../docs/DEMO-EVIDENCE.md`](../../../docs/DEMO-EVIDENCE.md) for the evidence.
 
 Owner: Member 2 (`feature/application-cicd`). The application, `buildspec.yml`,
 `appspec.yml` and `deployment/` in this repository are the other half of the
@@ -458,8 +462,27 @@ to the pipeline too. Do not rename during a deployment.
 
 ## 15. First AWS execution checklist
 
-Documented acceptance criteria. **None of these has been observed yet** — they are
-what the first real run must prove, in order:
+**Outcome.** Every item below has since been observed on the real account across the V2
+and V3 releases. The list is kept in its original form because it is the acceptance
+criteria that were used, with the observed result recorded beside each item.
+
+Documented acceptance criteria, and what the real runs showed:
+
+| # | Check | Observed result |
+| --- | --- | --- |
+| 1 | Connection is `AVAILABLE` | Confirmed by Member 1 (`codeconnections get-connection`) |
+| 2 | Source stage retrieves the `main` revision | Source stage green; build resolved `b455bcc44c66ec8384cdba7b6aff87ab130e8d3e` |
+| 3 | Node.js 22 runtime | `install` phase assertions passed on `standard:7.0` |
+| 4 | All Linux tests pass | `# pass 28 / # fail 0 / # skipped 0` |
+| 5 | `npm audit` and Trivy clean | `found 0 vulnerabilities`; both Trivy scans exited 0 |
+| 6 | `BuildArtifact` produced | 21-file artifact uploaded for the Deploy stage |
+| 7 | `appspec.yml` at the artifact root | Verified at source, staging and zip level |
+| 8 | Executable hook bits preserved | Hook scripts present and executable in the archive |
+| 9 | Manifest matches the source revision | `commitSource: codebuild`, `commit: b455bcc4…` |
+| 10 | Approval blocks the deploy | Execution waited at `ProductionApproval` until a person approved it |
+| 11 | CodeDeploy integration works | Blue-green deployment ran; replacement fleet registered with `releaseguard-tg`; automatic rollback succeeded |
+
+The pre-apply wording of the checklist follows, unchanged:
 
 | # | Check | Evidence to capture |
 | --- | --- | --- |
@@ -539,8 +562,8 @@ grep -nE 'pipeline_type|category *= "Approval"' main.tf
 
 | Limitation | Consequence |
 | --- | --- |
-| Never applied to AWS | Any provider-side rejection (IAM, quota, CodeDeploy configuration) is still unknown. |
-| No `terraform plan` performed | A plan needs real credentials and would call AWS; it was deliberately not run here. |
+| ~~Never applied to AWS~~ **Applied and exercised** | The original consequence applied to the local-validation phase. The module was subsequently planned and applied by Member 1 and used for the V1, V2 and V3 releases, so provider-side behaviour is confirmed by real executions rather than assumed. |
+| ~~No `terraform plan` performed~~ **Planned and applied** | The original consequence applied to the local-only phase; the module has since been planned and applied against account `398915901504`. |
 | Cross-resource references are strings | Terraform cannot order this module after Member 1's resources; a missing bucket/role fails at execution, not at plan. |
 | No pipeline notifications other than the optional SNS approval | No EventBridge rule, no failure alerting — Member 1's monitoring module owns that. |
 | The build log group is not managed here | Member 1 must create `/releaseguard/prod/codebuild` with a retention policy; a group CodeBuild creates implicitly has none. |

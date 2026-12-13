@@ -4,7 +4,13 @@ College event discovery portal for **ReleaseGuard — UC03: Blue-Green CI/CD Pip
 
 CampusEvents is the demonstration application that the pipeline deploys: a small, stateless Node.js
 service that serves a polished event dashboard plus the health and version endpoints the load
-balancer and CodeDeploy need. **Release 1.0.0** is the stable baseline.
+balancer and CodeDeploy need.
+
+**Release 1.0.0** was the baseline. **Release 2.0.0** (release banner, restyled event cards, extra
+tests) is what production is running, deployed as `d-TWOC5SX6M`. **Release 3.0.0** is 2.0.0 plus the
+deliberate `AfterAllowTraffic` deployment failure used to demonstrate automatic rollback — it is the
+version committed on `main` and it never served production traffic beyond the rollback window. See
+[`docs/DEMO-EVIDENCE.md`](../docs/DEMO-EVIDENCE.md).
 
 ---
 
@@ -46,7 +52,7 @@ on `SIGTERM` (sent by CodeDeploy during a blue-green swap) and `SIGINT` (Ctrl+C)
 | --- | --- | --- | --- |
 | GET | `/` | CampusEvents dashboard (static frontend) | `200 text/html` |
 | GET | `/health` | Liveness probe for the ALB target group and CodeDeploy hooks | `200 {"status":"healthy",...}` |
-| GET | `/version` | Release metadata read from `package.json` | `200 {"version":"1.0.0","application":"CampusEvents"}` |
+| GET | `/version` | Release metadata read from `package.json` (the only place the version is written) | `200 {"version":"<version>","application":"CampusEvents"}` |
 | GET | `/api/events` | Event collection, optional `?category=<slug>` filter | `200 {"count":9,"events":[...],"categories":[...]}` |
 | GET | `/api/events/:id` | Single event by slug id | `200 {"event":{...}}`, `404` when unknown |
 
@@ -178,15 +184,21 @@ active on every platform.
 
 ---
 
-## Planned for the next release (not implemented here)
+## Release history and what is not implemented
 
-Release 2 is intentionally left out so the blue-green demo has two clearly distinguishable revisions:
+| Version | State |
+| --- | --- |
+| 1.0.0 | Released — first blue-green deployment (`d-1KZ8HYGW9`) |
+| 2.0.0 | Released — release banner, restyled event cards, additional tests (`d-TWOC5SX6M`); **running in production** |
+| 3.0.0 | 2.0.0 plus the deliberate `AfterAllowTraffic` deployment failure; committed on `main`, never served as the stable production release |
+
+Still **not implemented** — deliberately out of scope for this project:
 
 - Event search across titles, venues and tags
 - Registration interface with a validated form
-- Visual refresh of the event cards and dashboard header
+- Authentication, a database, or any write path
 
-The structure is ready for it: the HTTP contract, category catalogue and API layer are already
+The structure is ready for them: the HTTP contract, category catalogue and API layer are already
 separated from the rendering code.
 
 ---
