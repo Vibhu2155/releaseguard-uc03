@@ -11,7 +11,7 @@
 #   application/package-lock.json
 #   application/src/
 #   application/public/
-#   deployment/scripts/    (common.sh + the 5 lifecycle hooks only)
+#   deployment/scripts/    (common.sh + the 6 lifecycle hooks only)
 #   deployment/systemd/
 #   release-manifest.json
 #
@@ -96,7 +96,7 @@ cp -R "${REPO_ROOT}/application/public" "${STAGING_DIR}/application/public"
 # deployment/ is staged file by file, not with `cp -R deployment`. The instance
 # only needs what the lifecycle hooks execute at runtime:
 #   common.sh     - sourced by every hook
-#   the 5 hooks   - named by appspec.yml
+#   the 6 hooks   - named by appspec.yml
 #   systemd/      - the unit AfterInstall installs
 # CI-only tooling (package_artifact.sh, verify_artifact.sh, ci/) and docs are
 # deliberately NOT shipped: they never run on the instance, and every extra file
@@ -109,7 +109,8 @@ stop.sh
 before_install.sh
 install.sh
 start.sh
-validate.sh"
+validate.sh
+after_allow_traffic.sh"
 
 for script_name in $RUNTIME_SCRIPTS; do
   cp "${REPO_ROOT}/deployment/scripts/${script_name}" \

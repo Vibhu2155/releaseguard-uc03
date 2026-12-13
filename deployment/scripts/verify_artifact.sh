@@ -33,7 +33,7 @@ source "${SCRIPT_DIR}/common.sh"
 
 STAGING_DIR=""
 ZIP_FILE=""
-REQUIRED_HOOKS="ApplicationStop BeforeInstall AfterInstall ApplicationStart ValidateService"
+REQUIRED_HOOKS="ApplicationStop BeforeInstall AfterInstall ApplicationStart ValidateService AfterAllowTraffic"
 
 usage() {
   cat <<'EOF'
@@ -329,6 +329,7 @@ if [ -f "$APPSPEC" ]; then
       AfterInstall) printf 'deployment/scripts/install.sh' ;;
       ApplicationStart) printf 'deployment/scripts/start.sh' ;;
       ValidateService) printf 'deployment/scripts/validate.sh' ;;
+      AfterAllowTraffic) printf 'deployment/scripts/after_allow_traffic.sh' ;;
     esac
   }
 
@@ -435,6 +436,7 @@ deployment/scripts/before_install.sh
 deployment/scripts/install.sh
 deployment/scripts/start.sh
 deployment/scripts/validate.sh
+deployment/scripts/after_allow_traffic.sh
 deployment/systemd/releaseguard.service"
 
     for required in $REQUIRED_PATHS; do

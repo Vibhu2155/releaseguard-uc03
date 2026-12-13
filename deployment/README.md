@@ -52,8 +52,8 @@ have outbound internet access for `npm ci` (see §7).
 
 ## 2. Lifecycle hook sequence
 
-CodeDeploy runs these in order. The two middle events are the agent's own work,
-not hooks:
+CodeDeploy runs these in order. DownloadBundle, Install, BlockTraffic and
+AllowTraffic are the agent's own work, not hooks:
 
 ```
 1  ApplicationStop     <- runs the PREVIOUS successful revision's script; skipped on first deployment
@@ -64,6 +64,9 @@ not hooks:
 5  AfterInstall
 6  ApplicationStart
 7  ValidateService
+8  BlockTraffic        <- agent deregisters the ORIGINAL instance; blue-green only
+9  AllowTraffic        <- agent registers the REPLACEMENT instance: traffic rerouting starts here
+10 AfterAllowTraffic
 ```
 
 | # | Hook | `location:` (bundle-relative) | Timeout | runas | What it does |
@@ -73,6 +76,7 @@ not hooks:
 | 5 | `AfterInstall` | `deployment/scripts/install.sh` | 600 s | root | Confirms the revision landed, hands the tree to `releaseguard` for `npm ci --omit=dev`, installs the unit from the bundle to `/etc/systemd/system/`, runs `systemctl daemon-reload`, then restores root ownership with group read access. |
 | 6 | `ApplicationStart` | `deployment/scripts/start.sh` | 120 s | root | `systemctl enable` + `systemctl restart`, then waits for `active`. Dumps `systemctl status`/`journalctl` and fails if it never activates. |
 | 7 | `ValidateService` | `deployment/scripts/validate.sh` | 180 s | root | Bounded `GET /health` (200 + `status=healthy`), `/version` must equal the deployed `package.json` version, `/` must return the dashboard. |
+| 10 | `AfterAllowTraffic` | `deployment/scripts/after_allow_traffic.sh` | 60 s | root | Runs **after** the replacement instance is registered with the target group, i.e. after traffic rerouting has started. Reads the installed release version from `/opt/uc03-app/package.json` and fails for 3.0.0 only (the controlled post-traffic rollback demonstration). A missing or unreadable `package.json` gets its own diagnostic, never the deliberate one. Stops nothing, changes no registration, calls no AWS API. |
 
 Why these shapes:
 
@@ -92,6 +96,16 @@ Why these shapes:
   from *its* bundle. Because the scripts travel with the revision and only touch
   absolute host paths that both revisions agree on (`/opt/uc03-app`,
   `/var/log/releaseguard`), a rollback needs no special handling here.
+* **Pre-traffic vs. post-traffic failure.** `ValidateService` runs before the
+  replacement instance is registered with the target group, so a failure there
+  is contained without any traffic shift and CodeDeploy reports that automatic
+  rollback was not needed. `AfterAllowTraffic` runs after that registration, so a
+  failure there is a post-traffic failure and is what forces an automatic
+  rollback. Both hooks exist for exactly that reason; the V3 demonstration lives
+  in the post-traffic one.
+  ([lifecycle hooks](https://docs.aws.amazon.com/codedeploy/latest/userguide/reference-appspec-file-structure-hooks.html),
+  [rollback and redeploy](https://docs.aws.amazon.com/codedeploy/latest/userguide/deployments-rollback-and-redeploy.html),
+  [blue-green deployment groups](https://docs.aws.amazon.com/codedeploy/latest/userguide/deployment-groups-create-blue-green.html))
 * **Repeat deployments and `file_exists_behavior`.** The setting is declared
   **once**, as a top-level key beside `files:` (`file_exists_behavior: OVERWRITE`),
   and applies to every mapping. It is deliberately *not* repeated inside each
@@ -164,16 +178,16 @@ application/package.json
 application/package-lock.json
 application/src/{app.js,server.js,logger.js,data/events.js}
 application/public/{index.html,styles.css,app.js,assets/*.svg}
-deployment/scripts/{common,stop,before_install,install,start,validate}.sh
+deployment/scripts/{common,stop,before_install,install,start,validate,after_allow_traffic}.sh
 deployment/systemd/releaseguard.service
 release-manifest.json
 ```
 
-20 files, ~198 KiB before compression. Deliberately **excluded**: `node_modules`,
+21 files, ~201 KiB before compression. Deliberately **excluded**: `node_modules`,
 `.git`, `.env*`, tests (including `tests/helpers/fault-injector.js`),
 `buildspec.yml`, Terraform, logs, zips, keys, and the CI-only tooling
 (`package_artifact.sh`, `verify_artifact.sh`, `deployment/ci/`). Nothing under
-`deployment/` runs on the instance except `common.sh`, the five hooks and the
+`deployment/` runs on the instance except `common.sh`, the six hooks and the
 systemd unit, so nothing else is shipped.
 
 **Executable bits.** The CodeDeploy agent executes a hook from the extracted
