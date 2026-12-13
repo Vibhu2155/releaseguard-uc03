@@ -285,7 +285,7 @@ module "pipeline" {
 
   github_repository = "Vibhu2155/releaseguard-uc03"
   github_branch     = "main"
-  detect_changes    = false
+  detect_changes    = true
 
   artifact_kms_key_arn   = null
   approval_sns_topic_arn = null
