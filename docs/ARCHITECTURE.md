@@ -1,11 +1,21 @@
 # ReleaseGuard UC03 — Architecture
 
+![ReleaseGuard AWS Architecture](images/aws-architecture.png)
+
+[Open full architecture](images/aws-architecture.svg) · [Presenter notes and regeneration](diagrams/README.md)
+
+The coloured arrows follow the legend on each image. Blue and Green each span the same two subnets. The Green fleet exists only during replacement or pending cleanup. Terraform handed off the original ASG without destroying it. CodeDeploy copies the serving group and manages its successors.
+
+![V3 post-traffic failure and automatic recovery to V2](images/blue-green-rollback.png)
+
+[Open full rollback sequence](images/blue-green-rollback.svg) · [Deployment evidence](DEMO-EVIDENCE.md)
+
 This document describes the infrastructure that is actually deployed, the CI/CD path that releases it,
 and the CodeDeploy lifecycle that was observed on the real deployments. Everything here is checked
 against the Terraform in `terraform/` and against the deployment records summarised in
 [DEMO-EVIDENCE.md](DEMO-EVIDENCE.md) — not against an intended design.
 
-**Diagram conventions** (identical in every diagram in this repository):
+**Mermaid diagram conventions**:
 
 | Line style | Meaning |
 | --- | --- |
@@ -17,6 +27,9 @@ against the Terraform in `terraform/` and against the deployment records summari
 ---
 
 ## 1. Implemented infrastructure
+
+<details>
+<summary>Show detailed Mermaid diagram</summary>
 
 ```mermaid
 flowchart TB
@@ -111,6 +124,8 @@ flowchart TB
     ALB -.-> SNB
 ```
 
+</details>
+
 Reading the diagram:
 
 - **Only one target group exists.** `releaseguard-tg` is referenced once in the listener and once in
@@ -132,6 +147,9 @@ Reading the diagram:
 ---
 
 ## 2. CI/CD workflow and failure paths
+
+<details>
+<summary>Show detailed Mermaid diagram</summary>
 
 ```mermaid
 flowchart TB
@@ -170,6 +188,8 @@ flowchart TB
     PACK -.->|"inventory or manifest mismatch"| FAIL
 ```
 
+</details>
+
 Gate order is deliberate: the cheap structural checks (toolchain, tests) run before the slow Trivy
 database download, and the artifact is only packaged once every check has passed. Each failure edge
 terminates the build — `buildspec.yml` contains no `|| true` and no skipped scan.
@@ -181,6 +201,9 @@ terminates the build — `buildspec.yml` contains no `|| true` and no skipped sc
 The event names below are the EC2/On-Premises lifecycle events, not the ECS or Lambda variants.
 `DownloadBundle`, `Install`, `BlockTraffic` and `AllowTraffic` are performed by the CodeDeploy agent;
 the rest are hooks declared in `appspec.yml`.
+
+<details>
+<summary>Show detailed Mermaid diagram</summary>
 
 ```mermaid
 flowchart LR
@@ -198,6 +221,8 @@ flowchart LR
     AAT -.->|"fails: d-0KF5GU17M<br/>replacement already serving"| RB["Automatic rollback<br/>d-BQR4WRUW9"]
 ```
 
+</details>
+
 The position of `ValidateService` **before** `BlockTraffic`/`AllowTraffic` is the whole reason the two
 V3 attempts produced different outcomes:
 
@@ -210,6 +235,9 @@ V3 attempts produced different outcomes:
 ---
 
 ## 4. Steady state versus deployment state
+
+<details>
+<summary>Show detailed Mermaid diagram</summary>
 
 ```mermaid
 flowchart TB
@@ -226,6 +254,8 @@ flowchart TB
     end
 ```
 
+</details>
+
 Both fleets are registered with the same target group, so during the shift the ALB answers from
 whichever fleet the request lands on. That is observable in the measurement data: in the corrected V3
 window, 47 of 110 probes during the shift returned `3.0.0` while the rest returned `2.0.0`
@@ -234,6 +264,9 @@ window, 47 of 110 probes during the shift returned `3.0.0` while the rest return
 ---
 
 ## 5. Successful blue-green deployment: V1 → V2 (`d-TWOC5SX6M`)
+
+<details>
+<summary>Show detailed Mermaid diagram</summary>
 
 ```mermaid
 sequenceDiagram
@@ -259,6 +292,8 @@ sequenceDiagram
     Note over U: d-TWOC5SX6M Succeeded — production serves 2.0.0, one fleet remains
 ```
 
+</details>
+
 The version transition is what proves traffic really moved: the continuous measurement for this
 deployment window recorded `1.0.0` responses and then `2.0.0` responses with no failed health probe
 (see [DEMO-EVIDENCE.md § 5](DEMO-EVIDENCE.md#5-v2-deployment-window-d-twoc5sx6m)).
@@ -271,6 +306,9 @@ The first V3 revision put the deliberate failure in `ValidateService`. Because t
 the replacement instance is registered with the target group, no production request ever reached 3.0.0
 and CodeDeploy reported that automatic rollback was not required.
 
+<details>
+<summary>Show detailed Mermaid diagram</summary>
+
 ```mermaid
 flowchart TB
     A["Green fleet installed with 3.0.0<br/>AfterInstall + ApplicationStart succeeded"] --> B["ValidateService<br/>deliberate failure for revision 3.0.0"]
@@ -279,6 +317,8 @@ flowchart TB
     D --> E["PRE-TRAFFIC CONTAINMENT<br/>no production request reached V3<br/>no rollback deployment was created"]
     E --> F["Subsequent ManualStageRetry<br/>operator-initiated retry of the Deploy stage<br/>an operational retry — NOT an automatic rollback"]
 ```
+
+</details>
 
 This outcome is **not** a rollback and is never described as one:
 
@@ -301,6 +341,9 @@ operational event only.
 The failure was moved to `AfterAllowTraffic`, the first hook that runs once the replacement instance is
 a traffic target. `ValidateService` and `AllowTraffic` therefore had to succeed before the deliberate
 failure could occur.
+
+<details>
+<summary>Show detailed Mermaid diagram</summary>
 
 ```mermaid
 sequenceDiagram
@@ -328,6 +371,8 @@ sequenceDiagram
     Note over G: unused V3 replacement fleet removed under Master Review #39
 ```
 
+</details>
+
 Three independent facts establish that this was a real rollback rather than a coincidence:
 
 1. **The rollback deployment exists** — `d-BQR4WRUW9`, with `codeDeployRollback` as its creator and
@@ -345,6 +390,9 @@ After the rollback, the 3.0.0 replacement fleet had no role: it was deregistered
 and no longer receiving traffic. It was removed under **Master Review #39**, leaving one fleet of two
 healthy instances serving V2.0.0.
 
+<details>
+<summary>Show detailed Mermaid diagram</summary>
+
 ```mermaid
 flowchart LR
     A["Rollback d-BQR4WRUW9 Succeeded<br/>V2 2.0.0 serving traffic"] --> B["3.0.0 replacement fleet<br/>deregistered, idle"]
@@ -352,6 +400,8 @@ flowchart LR
     C --> D["Replacement ASG scaled down and deleted<br/>instances terminated"]
     D --> E["Final state:<br/>one fleet · 2 healthy ALB targets<br/>/version = 2.0.0 · /health = 200"]
 ```
+
+</details>
 
 The cleanup changed no application code, no Terraform resource and no deployment record. The failed and
 rollback deployment records were kept — they are the evidence.

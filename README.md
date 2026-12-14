@@ -1,5 +1,9 @@
 # ReleaseGuard UC03
 
+![ReleaseGuard AWS Architecture](docs/images/aws-architecture.png)
+
+[Zoomable architecture](docs/images/aws-architecture.svg) · [Rollback walkthrough](docs/images/blue-green-rollback.svg) · [Faculty guide](docs/DEMO-GUIDE.md)
+
 **A blue-green CI/CD pipeline for a production web application on AWS — provisioned with Terraform,
 gated by automated tests and security scans, released only through a manual production approval, and
 protected by CodeDeploy automatic rollback.**
@@ -162,6 +166,9 @@ demonstration).
 The full diagram — every resource, all four flow types and the deployment lifecycle — is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). This is the compact view:
 
+<details>
+<summary>Show detailed Mermaid diagram</summary>
+
 ```mermaid
 flowchart LR
     DEV["Developer<br/>push to main"] --> REPO["GitHub repository<br/>Vibhu2155/releaseguard-uc03"]
@@ -187,7 +194,9 @@ flowchart LR
     TG -.->|"registered only during a deployment"| GREEN
 ```
 
-**Flow conventions used throughout this repository's diagrams**
+</details>
+
+**Flow conventions for the detailed Mermaid diagrams**
 
 | Line style | Meaning |
 | --- | --- |
